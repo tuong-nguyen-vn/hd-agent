@@ -169,10 +169,39 @@ describe("notes extension", () => {
     expect(h.notifications.some((n) => n.includes("/note add"))).toBe(true);
   });
 
-  test("multiline input collapses into one note line", async () => {
+  test("multiline input becomes one entry per line", async () => {
     const h = harness("sess-10");
     await h.emit("session_start");
-    await h.cmd("add line one\nline two");
-    expect(NotesLine.count()).toBe(1);
+    await h.cmd("add line one\nline two\n\nline three");
+    expect(NotesLine.count()).toBe(3);
+  });
+
+  test("panel shows only the recent tail when notes are many", async () => {
+    const h = harness("sess-11");
+    await h.emit("session_start");
+    for (let i = 1; i <= 8; i++) {
+      await h.cmd(`add item ${i}`);
+    }
+    h.widgets.delete("notes-panel");
+    await h.cmd("");
+    const panel = h.widgets.get("notes-panel")!;
+    const rendered = panel.join("\n");
+    expect(rendered).not.toContain("item 1");
+    expect(rendered).not.toContain("item 3");
+    expect(rendered).toContain("item 8");
+    expect(rendered).toContain("earlier");
+  });
+
+  test("/note all expands to the full log", async () => {
+    const h = harness("sess-12");
+    await h.emit("session_start");
+    for (let i = 1; i <= 8; i++) {
+      await h.cmd(`add entry ${i}`);
+    }
+    await h.cmd("all");
+    const panel = h.widgets.get("notes-panel")!;
+    const rendered = panel.join("\n");
+    expect(rendered).toContain("entry 1");
+    expect(rendered).toContain("entry 8");
   });
 });

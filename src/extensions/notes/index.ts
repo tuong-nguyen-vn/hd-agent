@@ -59,6 +59,11 @@ export default function notes(pi: ExtensionAPI): void {
     NotesLine.setCount(notes.length);
   }
 
+  const PANEL_TAIL = 5;
+  let showAll = false;
+
+  // Notes are append-only history, so the interesting ones are the recent
+  // ones. The panel shows the tail; /note all expands to the full log.
   function renderPanel(ctx: ExtensionContext): void {
     if (!ctx.hasUI) {
       return;
@@ -68,13 +73,19 @@ export default function notes(pi: ExtensionAPI): void {
       return;
     }
     const theme = ctx.ui.theme;
-    ctx.ui.setWidget("notes-panel", [
+    const visible = showAll ? notes : notes.slice(-PANEL_TAIL);
+    const hidden = notes.length - visible.length;
+    const lines = [
       theme.fg(
         "dim",
         "── notes · for yourself, not the agent · click ✎ in the footer to hide ──"
       ),
-      ...notes.map((line) => theme.fg("text", ` ${line}`)),
-    ]);
+      ...(hidden > 0
+        ? [theme.fg("dim", ` … ${hidden} earlier — /note all`)]
+        : []),
+      ...visible.map((line) => theme.fg("text", ` ${line}`)),
+    ];
+    ctx.ui.setWidget("notes-panel", lines);
   }
 
   async function togglePanel(ctx: ExtensionContext): Promise<void> {
@@ -96,6 +107,7 @@ export default function notes(pi: ExtensionAPI): void {
     sessionId = ctx.sessionManager.getSessionId() ?? "scratch";
     notes = await readNotes(sessionId);
     panelShown = notes.length > 0;
+    showAll = false;
     sync();
     // Returning to a session with notes is exactly when they matter: the
     // panel opens on its own so the reminders are impossible to miss.
@@ -129,6 +141,13 @@ export default function notes(pi: ExtensionAPI): void {
         return;
       }
 
+      if (trimmed === "all") {
+        showAll = true;
+        panelShown = notes.length > 0;
+        renderPanel(ctx);
+        return;
+      }
+
       if (trimmed === "clear") {
         notes = [];
         await writeNotes(sessionId, notes);
@@ -143,14 +162,23 @@ export default function notes(pi: ExtensionAPI): void {
 
       const addMatch = /^add\s+(.+)$/s.exec(trimmed);
       if (addMatch) {
-        const text = addMatch[1]!.trim().replace(/\n+/g, " ");
-        if (!text) {
+        // Multiline input: each non-empty line becomes its own entry —
+        // pasting a block equals several quick adds, which is the point of
+        // an append-only history.
+        const lines = addMatch[1]!
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0);
+        if (lines.length === 0) {
           if (ctx.hasUI) {
             ctx.ui.notify("Usage: /note add <text>", "info");
           }
           return;
         }
-        notes.push(`- [${stamp()}] ${text}`);
+        const time = stamp();
+        for (const line of lines) {
+          notes.push(`- [${time}] ${line}`);
+        }
         await writeNotes(sessionId, notes);
         sync();
         renderPanel(ctx);
@@ -159,7 +187,7 @@ export default function notes(pi: ExtensionAPI): void {
 
       if (ctx.hasUI) {
         ctx.ui.notify(
-          "Usage: /note [add <text>|clear] — bare /note toggles the panel",
+          "Usage: /note [add <text>|all|clear] — bare /note toggles the panel",
           "info"
         );
       }
