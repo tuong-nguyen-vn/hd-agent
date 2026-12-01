@@ -112,35 +112,54 @@ export default function nextAction(pi: ExtensionAPI): void {
   }
 
   pi.on("agent_settled", (_event, ctx) => {
+    contributeCapabilities(ctx);
     void offer(ctx);
   });
 
   // Any user input means they're replying their own way — stale options
   // would answer the wrong question.
   pi.on("input", (_event, ctx) => {
+    contributeCapabilities(ctx);
     clear(ctx);
     return { action: "continue" };
   });
 
   pi.on("session_start", (_event, ctx) => {
+    contributeCapabilities(ctx);
     clear(ctx);
   });
 
-  // The bridge's repaint means "re-render the widget with the new
-  // highlight", not just a screen refresh — the widget content itself
-  // depends on the highlight index.
-  NextActionLine.setRenderTrigger(() => {
-    if (lastCtx) {
-      render(lastCtx);
-    }
-  });
-  NextActionLine.setOnAccept((index) => {
-    const chosen = NextActionLine.options()[index];
-    if (chosen && lastCtx) {
-      clear(lastCtx);
-      void pi.sendUserMessage(chosen);
-    }
-  });
+  // Pi probe-instantiates extensions during loading with an unbound
+  // runtime, then instantiates them again for real. Only the live instance
+  // ever receives events, so capabilities are contributed from inside event
+  // handlers — the probe instance's pi object would throw "runtime not
+  // initialized" deep inside terminal input handling and crash the TUI.
+  function contributeCapabilities(ctx: ExtensionContext): void {
+    lastCtx = ctx;
+    NextActionLine.setRenderTrigger(() => {
+      if (lastCtx) {
+        render(lastCtx);
+      }
+    });
+    // pi's extension-facing sendUserMessage returns void (loader.js does not
+    // forward the runtime promise), so there is nothing to await here.
+    // The try/catch is not paranoia: a throw inside terminal input handling
+    // propagates uncaught and kills the process.
+    NextActionLine.setOnSend((text) => {
+      try {
+        void pi.sendUserMessage(text);
+      } catch {
+        if (lastCtx?.hasUI) {
+          lastCtx.ui.setEditorText(text);
+        }
+      }
+    });
+    NextActionLine.setOnClearUi(() => {
+      if (lastCtx?.hasUI) {
+        lastCtx.ui.setWidget("next-action", undefined);
+      }
+    });
+  }
 
   for (let i = 0; i < MAX_OPTIONS; i++) {
     const index = i;

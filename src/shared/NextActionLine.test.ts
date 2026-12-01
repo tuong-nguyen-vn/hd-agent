@@ -25,27 +25,33 @@ describe("NextActionLine", () => {
     expect(NextActionLine.index()).toBe(2);
   });
 
-  test("set resets the highlight to the first option", () => {
+  test("offer resets the highlight to the first option", () => {
     NextActionLine.offer(["a", "b", "c"], "q");
     NextActionLine.cycle(1);
-    NextActionLine.offer(["a", "b"], "q");
+    NextActionLine.offer(["x", "y"], "q2");
     expect(NextActionLine.index()).toBe(0);
   });
 
-  test("accept dispatches the highlighted index", () => {
-    let accepted = -1;
-    NextActionLine.setOnAccept((i) => {
-      accepted = i;
+  test("accept sends the highlighted option and clears state", () => {
+    const sent: string[] = [];
+    let cleared = 0;
+    NextActionLine.setOnSend((text) => {
+      sent.push(text);
+    });
+    NextActionLine.setOnClearUi(() => {
+      cleared++;
     });
     NextActionLine.offer(["a", "b", "c"], "q");
     NextActionLine.cycle(1);
     NextActionLine.accept();
-    expect(accepted).toBe(1);
+    expect(sent).toEqual(["b"]);
+    expect(cleared).toBe(1);
+    expect(NextActionLine.active()).toBe(false);
   });
 
   test("accept is a no-op when inactive", () => {
     let calls = 0;
-    NextActionLine.setOnAccept(() => {
+    NextActionLine.setOnSend(() => {
       calls++;
     });
     NextActionLine.accept();
@@ -58,9 +64,10 @@ describe("NextActionLine", () => {
     NextActionLine.clear();
     expect(NextActionLine.active()).toBe(false);
     expect(NextActionLine.index()).toBe(0);
+    expect(NextActionLine.offeredFor()).toBe("");
   });
 
-  test("repaint trigger fires on cycle and set", () => {
+  test("repaint trigger fires on cycle and offer", () => {
     let repaints = 0;
     NextActionLine.setRenderTrigger(() => {
       repaints++;

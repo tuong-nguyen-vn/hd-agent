@@ -5,7 +5,8 @@ type State = {
   offeredFor: string;
   index: number;
   requestRender?: () => void;
-  onAccept?: (index: number) => void;
+  onSend?: (text: string) => void;
+  onClearUi?: () => void;
 };
 
 /**
@@ -70,21 +71,33 @@ export class NextActionLine {
     this.repaint();
   }
 
+  // Accept the highlighted option: clear the bar, then submit the text as
+  // a user message. Capabilities (send/clearUi) are contributed by the
+  // extension at init — pi may instantiate an extension twice, and either
+  // instance's pi object drives the same underlying runtime, so the last
+  // contributor is always valid. This keeps accept correct no matter which
+  // instance's handlers pi happens to invoke.
   public static accept(): void {
     const s = this.state();
-    if (s.options.length > 0) {
-      s.onAccept?.(s.index);
+    const chosen = s.options[s.index];
+    if (chosen === undefined) {
+      return;
     }
+    this.clear();
+    s.onClearUi?.();
+    s.onSend?.(chosen);
   }
 
   public static setRenderTrigger(requestRender: () => void): void {
     this.state().requestRender = requestRender;
   }
 
-  public static setOnAccept(
-    onAccept: ((index: number) => void) | undefined
-  ): void {
-    this.state().onAccept = onAccept;
+  public static setOnSend(onSend: ((text: string) => void) | undefined): void {
+    this.state().onSend = onSend;
+  }
+
+  public static setOnClearUi(onClearUi: (() => void) | undefined): void {
+    this.state().onClearUi = onClearUi;
   }
 
   private static repaint(): void {

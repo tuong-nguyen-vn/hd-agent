@@ -40,13 +40,13 @@ describe("editor intercept of option keys", () => {
 
   test("enter accepts the highlighted option instead of submitting empty input", () => {
     const editor = freshEditor();
-    let accepted = -1;
-    NextActionLine.setOnAccept((i) => {
-      accepted = i;
+    const sent: string[] = [];
+    NextActionLine.setOnSend((text) => {
+      sent.push(text);
     });
     NextActionLine.offer(["a", "b"], "q");
     editor.handleInput("\r");
-    expect(accepted).toBe(0);
+    expect(sent).toEqual(["a"]);
   });
 
   test("keys pass through when no options are active", () => {
@@ -59,12 +59,12 @@ describe("editor intercept of option keys", () => {
     const editor = freshEditor();
     editor.handleInput("x");
     NextActionLine.offer(["a", "b"], "q");
-    let accepted = -1;
-    NextActionLine.setOnAccept((i) => {
-      accepted = i;
+    const sent: string[] = [];
+    NextActionLine.setOnSend((text) => {
+      sent.push(text);
     });
     editor.handleInput("\r");
-    expect(accepted).toBe(-1);
+    expect(sent).toEqual([]);
   });
 
   test("inactive state does not swallow tab", () => {
