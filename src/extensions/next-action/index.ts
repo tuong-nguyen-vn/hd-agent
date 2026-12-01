@@ -46,12 +46,16 @@ export default function nextAction(pi: ExtensionAPI): void {
     }
     const theme = ctx.ui.theme;
     const highlight = NextActionLine.index();
+    // Options render in the theme's plain text color — full foreground
+    // contrast that adapts to light and dark themes — because muted reads
+    // as decoration rather than a choice the user can act on. The cycling
+    // highlight does the attention work: bold accent on the selected one.
     const line = NextActionLine.options()
       .map((opt, i) => {
         const label = `^${i + 1} ${opt}`;
         return i === highlight
-          ? theme.fg("accent", label)
-          : theme.fg("muted", label);
+          ? theme.bold(theme.fg("accent", label))
+          : theme.fg("text", label);
       })
       .join(theme.fg("dim", "   "));
     ctx.ui.setWidget("next-action", [
