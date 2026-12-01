@@ -47,6 +47,7 @@ After the verdict sections, assess the *files actually changed* for review risk.
 Rules for risk entries:
 - At most 5 entries, ordered high to low. If nothing deserves attention, write "No significant review risks." — do not manufacture risk to fill the section.
 - Only files in the mechanical evidence count. Unverifiable claims are already flagged above; do not repeat them as risks.
+- Assess impact, not just danger: use the blast radius hints when present, and when a file looks risky (removed exports, many callers, or a sensitive path like migrations/auth/payments/config), read its diff yourself — \`git diff HEAD -- <path>\` — before judging. Do NOT read every diff: one to three files, chosen by how risky they look. A behavior change with the same signature is still a risk when callers depend on the old behavior.
 - Format each entry as: [level] path — what — mitigation: <action>
 
 Example:
@@ -56,6 +57,66 @@ Review risks
 
 MECHANICAL EVIDENCE (extracted from the session transcript, zero interpretation):
 `;
+
+// Mechanical blast-radius hints: for edited files, list exported symbols that
+// no longer exist (deleted/renamed) and who still references them. Zero-LLM —
+// a few greps, bounded to small output. This is what lets the verifier say
+// "7 callers depend on this" instead of guessing.
+export async function blastRadiusHints(
+  cwd: string,
+  filesEdited: readonly string[]
+): Promise<string[]> {
+  const hints: string[] = [];
+  for (const file of filesEdited.slice(0, 6)) {
+    try {
+      // Symbols exported in HEAD's version but missing now were deleted or
+      // renamed — the breakage-prone ones.
+      const headProc = Bun.spawnSync(["git", "show", `HEAD:${file}`], { cwd });
+      if (headProc.exitCode !== 0) {
+        continue;
+      }
+      const before = headProc.stdout.toString();
+      const fileHandle = Bun.file(join(cwd, file));
+      if (!(await fileHandle.exists())) {
+        hints.push(`- ${file}: file deleted — all previous exports are gone`);
+        continue;
+      }
+      const after = await fileHandle.text();
+      const exportPattern =
+        /export\s+(?:async\s+)?(?:function|class|const|let)\s+([A-Za-z_$][\w$]*)/g;
+      const beforeNames = new Set<string>();
+      for (const match of before.matchAll(exportPattern)) {
+        beforeNames.add(match[1]!);
+      }
+      const afterNames = new Set<string>();
+      for (const match of after.matchAll(exportPattern)) {
+        afterNames.add(match[1]!);
+      }
+      const removed = [...beforeNames].filter((n) => !afterNames.has(n));
+      for (const name of removed.slice(0, 4)) {
+        const grepProc = Bun.spawnSync(
+          ["grep", "-rn", "--include=*.ts", "-l", name, "src"],
+          { cwd }
+        );
+        const callers =
+          grepProc.exitCode === 0
+            ? grepProc.stdout
+                .toString()
+                .trim()
+                .split("\n")
+                .filter((l) => l.length > 0 && !l.endsWith(`/${file}`))
+                .slice(0, 6)
+            : [];
+        hints.push(
+          `- ${file}: export "${name}" removed — still referenced by: ${callers.length > 0 ? callers.join(", ") : "(none found)"}`
+        );
+      }
+    } catch {
+      // Blast radius is a hint — never block verification on it.
+    }
+  }
+  return hints;
+}
 
 // The footer icon has three states: clean when nothing needs a human,
 // risk when verification passed but high-risk files deserve careful
@@ -132,7 +193,12 @@ export default function verify(pi: ExtensionAPI): void {
         );
       }
 
-      const prompt = `${VERIFIER_PROMPT_HEADER}\n${evidenceText}\n\nThe working directory is ${ctx.cwd}. Read files as needed to confirm or refute. End with a one-line overall verdict.`;
+      const hints = await blastRadiusHints(ctx.cwd, evidence.filesEdited);
+      const blastSection =
+        hints.length > 0
+          ? `\n\n## blast radius hints (mechanical, zero interpretation)\n${hints.join("\n")}`
+          : "";
+      const prompt = `${VERIFIER_PROMPT_HEADER}\n${evidenceText}${blastSection}\n\nThe working directory is ${ctx.cwd}. Read files as needed to confirm or refute. End with a one-line overall verdict.`;
 
       try {
         const result = await runSubagent(
