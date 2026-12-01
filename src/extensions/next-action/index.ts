@@ -2,6 +2,7 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { NextActionLine } from "../../shared/NextActionLine";
 import { isChoicePoint } from "./choicepoint";
 import { generateOptions } from "./options";
 
@@ -16,16 +17,19 @@ import { generateOptions } from "./options";
 const MAX_OPTIONS = 4;
 
 export default function nextAction(pi: ExtensionAPI): void {
-  let options: string[] = [];
+  // Note: pi may instantiate this extension twice (package entry plus
+  // project-local scan in dev setups), so no per-instance mutable state
+  // lives here — options, the offered-for fingerprint, and the highlight
+  // all live in the NextActionLine bridge, the only shared memory.
   let generating = false;
   let enabled = true;
+  let lastCtx: ExtensionContext | undefined;
   // Settled-runs already offered for, keyed by the tail of the transcript:
   // the same final message must not generate twice (e.g. after /reload).
-  let lastOfferedFor: string | undefined;
 
   function clear(ctx: ExtensionContext): void {
-    if (options.length > 0) {
-      options = [];
+    if (NextActionLine.active()) {
+      NextActionLine.clear();
       if (ctx.hasUI) {
         ctx.ui.setWidget("next-action", undefined);
       }
@@ -36,24 +40,30 @@ export default function nextAction(pi: ExtensionAPI): void {
     if (!ctx.hasUI) {
       return;
     }
-    if (options.length === 0) {
+    if (!NextActionLine.active()) {
       ctx.ui.setWidget("next-action", undefined);
       return;
     }
     const theme = ctx.ui.theme;
-    const line = options
-      .map(
-        (opt, i) =>
-          `${theme.fg("accent", `^${i + 1}`)} ${theme.fg("muted", opt)}`
-      )
+    const highlight = NextActionLine.index();
+    const line = NextActionLine.options()
+      .map((opt, i) => {
+        const label = `^${i + 1} ${opt}`;
+        return i === highlight
+          ? theme.fg("accent", label)
+          : theme.fg("muted", label);
+      })
       .join(theme.fg("dim", "   "));
-    ctx.ui.setWidget("next-action", [line]);
+    ctx.ui.setWidget("next-action", [
+      line + theme.fg("dim", "   (tab cycles · enter accepts)"),
+    ]);
   }
 
   async function offer(ctx: ExtensionContext): Promise<void> {
     if (!ctx.hasUI || generating || !enabled) {
       return;
     }
+    lastCtx = ctx;
     const entries = ctx.sessionManager.getEntries();
     // Find the last assistant text — the message the user is responding to.
     let finalText = "";
@@ -78,16 +88,20 @@ export default function nextAction(pi: ExtensionAPI): void {
     if (!finalText || !isChoicePoint(finalText)) {
       return;
     }
-    if (lastOfferedFor === finalText) {
+    // Fingerprint lives in the bridge too: two instances must not both
+    // generate for the same choicepoint.
+    if (NextActionLine.offeredFor() === finalText) {
       return;
     }
 
     generating = true;
     try {
       const generated = await generateOptions(finalText, ctx);
+      // A race between the two instances is harmless here: both generate
+      // the same options for the same choicepoint, and the second offer()
+      // simply rewrites identical bridge state.
       if (generated.length > 0) {
-        lastOfferedFor = finalText;
-        options = generated.slice(0, MAX_OPTIONS);
+        NextActionLine.offer(generated.slice(0, MAX_OPTIONS), finalText);
         render(ctx);
       }
     } catch {
@@ -109,9 +123,23 @@ export default function nextAction(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", (_event, ctx) => {
-    options = [];
-    lastOfferedFor = undefined;
     clear(ctx);
+  });
+
+  // The bridge's repaint means "re-render the widget with the new
+  // highlight", not just a screen refresh — the widget content itself
+  // depends on the highlight index.
+  NextActionLine.setRenderTrigger(() => {
+    if (lastCtx) {
+      render(lastCtx);
+    }
+  });
+  NextActionLine.setOnAccept((index) => {
+    const chosen = NextActionLine.options()[index];
+    if (chosen && lastCtx) {
+      clear(lastCtx);
+      void pi.sendUserMessage(chosen);
+    }
   });
 
   for (let i = 0; i < MAX_OPTIONS; i++) {
@@ -119,7 +147,7 @@ export default function nextAction(pi: ExtensionAPI): void {
     pi.registerShortcut(`ctrl+${index + 1}` as never, {
       description: `Submit next-action option ${index + 1}`,
       handler: async (ctx) => {
-        const chosen = options[index];
+        const chosen = NextActionLine.options()[index];
         if (!chosen) {
           return;
         }
