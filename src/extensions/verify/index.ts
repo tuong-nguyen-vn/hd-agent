@@ -38,8 +38,37 @@ Rules:
 - Check beyond the stated claims: skim the agent's final report for any invented APIs, config keys, file paths, or behavior descriptions that have no source in the repository. Verify the ones that matter by reading the files yourself.
 - Be concise. Output one section per verdict class, one line per claim with its evidence citation.
 
+RISK ANALYSIS (always include, even when everything verifies clean):
+After the verdict sections, assess the *files actually changed* for review risk. A risk entry is a triple, and the level is never a substitute for the what:
+- What: the concrete risk in one sentence — what breaks, for whom, why it matters (e.g. "migration has no down-path; a bad deploy cannot be rolled back without data loss", not "database changes are risky").
+- Level: low / medium / high — an ordering hint only.
+- Mitigation: the cheapest concrete action that reduces or detects it, in one sentence (e.g. "run against a staging dump first").
+
+Rules for risk entries:
+- At most 5 entries, ordered high to low. If nothing deserves attention, write "No significant review risks." — do not manufacture risk to fill the section.
+- Only files in the mechanical evidence count. Unverifiable claims are already flagged above; do not repeat them as risks.
+- Format each entry as: [level] path — what — mitigation: <action>
+
+Example:
+Review risks
+- [high] src/db/migrate.ts — migration rewrites the users table in place with no down-path; a bad deploy cannot be rolled back — mitigation: test against a staging dump of production data before deploying.
+- [low] src/extensions/notes/index.ts — new file format has no migration path for the legacy stamp, but legacy entries render unchanged so impact is cosmetic — mitigation: none needed beyond a glance.
+
 MECHANICAL EVIDENCE (extracted from the session transcript, zero interpretation):
 `;
+
+// The footer icon has three states: clean when nothing needs a human,
+// risk when verification passed but high-risk files deserve careful
+// review, attention when claims are unverifiable or contradicted.
+export function verdictOf(report: string): "clean" | "attention" | "risk" {
+  if (report.includes("❌") || report.includes("⚠️ Unverifiable")) {
+    return "attention";
+  }
+  if (/\[high\]/i.test(report)) {
+    return "risk";
+  }
+  return "clean";
+}
 
 // Collapsed by default: a full report can run 40 lines and shove the
 // editor off screen. Verification reports end with the overall verdict, so
@@ -197,12 +226,6 @@ export default function verify(pi: ExtensionAPI): void {
   // verdict icon or /verify-report. No manual expand/collapse/dismiss
   // states: those are solutions to a problem that disappears once recall is
   // one click away.
-  function verdictOf(report: string): "clean" | "attention" {
-    return report.includes("❌") || report.includes("⚠️")
-      ? "attention"
-      : "clean";
-  }
-
   function renderReportWidget(ctx: ExtensionContext): void {
     if (!ctx.hasUI) {
       return;
