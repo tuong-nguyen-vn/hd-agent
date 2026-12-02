@@ -57,3 +57,17 @@ Directions (to be detailed when worked):
 ## Progress log
 
 - 2026-12-02: baseline cost measurement taken (see goal 1)
+- 2026-12-02: **goal B (measurement) shipped** — `/cost` attribution lens,
+  PR #44. First real reading: 30% of session cost is exploration (bulk
+  reads/searches whose contents keep riding in context all session),
+  validating direction A (subagent offloading) as the top cost lever.
+  `other` is 40% — mostly thinking-only turns + subagent orchestration,
+  refinement possible later.
+
+## What remains (re-surface after each completion)
+
+1. Cost/speed: direction A — subagent offloading for bulk exploration
+   (now evidence-backed); direction C — model routing (riskiest, last)
+2. Output quality: evidence-grounding, self-checking, deeper verify
+3. Process efficiency: know-when-to-ask, low-confidence escalation
+4. Human trust calibration
