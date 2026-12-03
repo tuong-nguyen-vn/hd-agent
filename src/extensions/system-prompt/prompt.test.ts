@@ -118,6 +118,20 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("trivial one-file changes");
   });
 
+  test("bounded reads guidance with the correctness-preserving framing", () => {
+    const prompt = buildSystemPrompt({
+      cwd: "/repo",
+      contextFiles: [],
+      skillsBlock: "",
+      toolGuidelines: [],
+    });
+
+    expect(prompt).toContain("bounded slices");
+    expect(prompt).toContain("costs nothing in correctness");
+    // The carve-out matters: editing/understanding still reads whole files
+    expect(prompt).toContain("genuinely need the file whole");
+  });
+
   test("evidence grounding is scoped to behavior that matters", () => {
     // The bound is the feature: unbounded evidence requirements would
     // multiply reads and contradict the offloading guidance.
