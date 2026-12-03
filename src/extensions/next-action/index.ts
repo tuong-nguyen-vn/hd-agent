@@ -3,6 +3,7 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { NextActionLine } from "../../shared/NextActionLine";
+import { OptionsWidget } from "./OptionsWidget";
 import { isChoicePoint } from "./choicepoint";
 import { generateOptions } from "./options";
 
@@ -44,23 +45,21 @@ export default function nextAction(pi: ExtensionAPI): void {
       ctx.ui.setWidget("next-action", undefined);
       return;
     }
-    const theme = ctx.ui.theme;
-    const highlight = NextActionLine.index();
-    // Options render in the theme's plain text color — full foreground
-    // contrast that adapts to light and dark themes — because muted reads
-    // as decoration rather than a choice the user can act on. The cycling
-    // highlight does the attention work: bold accent on the selected one.
-    const line = NextActionLine.options()
-      .map((opt, i) => {
-        const label = `^${i + 1} ${opt}`;
-        return i === highlight
-          ? theme.bold(theme.fg("accent", label))
-          : theme.fg("text", label);
-      })
-      .join(theme.fg("dim", "   "));
-    ctx.ui.setWidget("next-action", [
-      line + theme.fg("dim", "   (tab cycles · enter accepts)"),
-    ]);
+    // Each option gets its own row and explicit [Use] hit target. This
+    // replaces the dense horizontal line, which is difficult to tap on
+    // mobile-sized terminals. Keyboard users keep Tab/Shift+Tab + Enter.
+    const options = [...NextActionLine.options()];
+    ctx.ui.setWidget(
+      "next-action",
+      (_tui, widgetTheme) =>
+        new OptionsWidget(
+          options,
+          () => NextActionLine.index(),
+          widgetTheme,
+          (index) => NextActionLine.select(index),
+          (index) => NextActionLine.accept(index)
+        )
+    );
   }
 
   async function offer(ctx: ExtensionContext): Promise<void> {

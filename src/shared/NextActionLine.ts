@@ -57,6 +57,15 @@ export class NextActionLine {
     return this.state().index;
   }
 
+  public static select(index: number): void {
+    const s = this.state();
+    if (index < 0 || index >= s.options.length || s.index === index) {
+      return;
+    }
+    s.index = index;
+    this.repaint();
+  }
+
   public static offeredFor(): string {
     return this.state().offeredFor;
   }
@@ -77,9 +86,9 @@ export class NextActionLine {
   // instance's pi object drives the same underlying runtime, so the last
   // contributor is always valid. This keeps accept correct no matter which
   // instance's handlers pi happens to invoke.
-  public static accept(): void {
+  public static accept(index: number = this.state().index): void {
     const s = this.state();
-    const chosen = s.options[s.index];
+    const chosen = s.options[index];
     if (chosen === undefined) {
       return;
     }

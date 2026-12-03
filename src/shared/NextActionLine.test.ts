@@ -49,6 +49,37 @@ describe("NextActionLine", () => {
     expect(NextActionLine.active()).toBe(false);
   });
 
+  test("accept by explicit index sends the full selected option", () => {
+    const sent: string[] = [];
+    NextActionLine.setOnSend((text) => sent.push(text));
+    NextActionLine.offer(
+      ["Review #57 and #58", "Handle #56 first", "Switch topics"],
+      "question"
+    );
+
+    NextActionLine.accept(1);
+
+    expect(sent).toEqual(["Handle #56 first"]);
+    expect(NextActionLine.active()).toBe(false);
+  });
+
+  test("select updates the keyboard highlight without sending", () => {
+    const sent: string[] = [];
+    NextActionLine.setOnSend((text) => sent.push(text));
+    NextActionLine.offer(["a", "b", "c"], "q");
+
+    NextActionLine.select(2);
+
+    expect(NextActionLine.index()).toBe(2);
+    expect(sent).toEqual([]);
+  });
+
+  test("select ignores out-of-range indexes", () => {
+    NextActionLine.offer(["a", "b"], "q");
+    NextActionLine.select(9);
+    expect(NextActionLine.index()).toBe(0);
+  });
+
   test("accept is a no-op when inactive", () => {
     let calls = 0;
     NextActionLine.setOnSend(() => {
