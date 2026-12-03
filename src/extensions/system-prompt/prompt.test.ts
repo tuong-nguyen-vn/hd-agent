@@ -56,7 +56,6 @@ describe("buildSystemPrompt", () => {
       "<subagent_delegation>",
       "<output_efficiency>",
       "<diagrams>",
-      "<environment>",
     ];
 
     let previous = -1;
@@ -161,6 +160,23 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("reading to find");
     expect(prompt).toContain("reading to understand or edit");
     expect(prompt).toContain("hallucination-prone");
+  });
+
+  test("environment block lands after project instructions — volatile content last", () => {
+    // Prefix caching: everything after the first changed byte reprints.
+    // The datetime inside environment must sit downstream of the large
+    // static sections, or every minute tick rewrites kilobytes of cache.
+    const prompt = buildSystemPrompt({
+      cwd: "/repo",
+      contextFiles: [{ path: "AGENTS.md", content: "rules here" }],
+      skillsBlock: "skills",
+      toolGuidelines: [],
+    });
+
+    const envIdx = prompt.indexOf("<environment>");
+    const projIdx = prompt.indexOf("<project_instructions>");
+    expect(projIdx).toBeGreaterThan(-1);
+    expect(envIdx).toBeGreaterThan(projIdx);
   });
 
   test("bakes URL, emoji, and tool-call tone rules into system_instructions", () => {

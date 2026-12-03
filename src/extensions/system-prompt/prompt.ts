@@ -87,20 +87,6 @@ export function buildSystemPrompt(opts: BuildOptions): string {
   sections.push(OUTPUT_EFFICIENCY_BLOCK);
   sections.push(DIAGRAMS_BLOCK);
 
-  const model = opts.model
-    ? `${opts.model.id} via ${opts.model.provider}`
-    : "unknown";
-  sections.push(
-    [
-      "<environment>",
-      `- cwd: ${opts.cwd}`,
-      `- os: ${opts.os ?? defaultOsDescription()}`,
-      `- model: ${model}`,
-      `- datetime: ${formatDatetime(new Date())}`,
-      "</environment>",
-    ].join("\n")
-  );
-
   if (opts.contextFiles.length > 0) {
     const files = opts.contextFiles
       .map(
@@ -118,6 +104,25 @@ export function buildSystemPrompt(opts: BuildOptions): string {
   if (opts.appendSystemPrompt && opts.appendSystemPrompt.trim().length > 0) {
     sections.push(opts.appendSystemPrompt);
   }
+
+  // Stable content first, volatile content last: the environment block
+  // carries the datetime, and prefix caching discards everything downstream
+  // of the first changed byte. Placed here, a timestamp tick invalidates
+  // nothing but this small block; placed before project instructions, it
+  // reprints kilobytes of static content every minute.
+  const model = opts.model
+    ? `${opts.model.id} via ${opts.model.provider}`
+    : "unknown";
+  sections.push(
+    [
+      "<environment>",
+      `- cwd: ${opts.cwd}`,
+      `- os: ${opts.os ?? defaultOsDescription()}`,
+      `- model: ${model}`,
+      `- datetime: ${formatDatetime(new Date())}`,
+      "</environment>",
+    ].join("\n")
+  );
 
   return sections.join("\n\n");
 }
@@ -236,9 +241,16 @@ function formatDatetime(d: Date): string {
   const sign = offsetMinutes >= 0 ? "+" : "-";
   const absMinutes = Math.abs(offsetMinutes);
   const offset = `${sign}${pad(Math.floor(absMinutes / 60))}:${pad(absMinutes % 60)}`;
+  // Minute resolution is deliberate, and seconds are dropped for cache
+  // stability, not accuracy: the prompt rebuilds on every turn, so each
+  // distinct timestamp byte invalidates the cache downstream of it. An
+  // hour-level approximation would be stabler still but erodes the model's
+  // sense of elapsed time within long sessions; minutes are the finest
+  // resolution whose cost is bounded (at most one rewrite per minute rather
+  // than one per turn).
   const iso =
     `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${offset}`;
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}${offset}`;
   const day = d.toLocaleDateString("en-US", { weekday: "long" });
   return `${iso} (${day})`;
 }
