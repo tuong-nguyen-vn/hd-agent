@@ -54,31 +54,19 @@ function stamp(): string {
 
 const STAMP_PATTERN = /\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\]\s*/;
 // Adaptive rendering: same-day notes show just the time, yesterday gets a
-// "yday" marker, anything older shows the date. Reading notes is almost
-// always about "how long ago did I write this", so the answer is baked in.
-export function renderStamp(line: string, now: Date = new Date()): string {
+// Always the full date and time, no exceptions: notes exist to replace
+// memory, so reading them must never require memory. Adaptive formats
+// (time-only for same-day notes) forced the reader to recall which day it
+// was — defeating the tool's own purpose for five saved characters.
+export function renderStamp(line: string): string {
   const iso = STAMP_PATTERN.exec(line);
   if (!iso) {
     // Legacy HH:MM stamps have no date information — render as written.
     return line;
   }
   const written = new Date(iso[1]!);
-  const time = iso[1]!.slice(11);
-  const sameDay = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate();
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  let label: string;
-  if (sameDay(written, now)) {
-    label = time;
-  } else if (sameDay(written, yesterday)) {
-    label = `yday ${time}`;
-  } else {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    label = `${pad(written.getDate())}/${pad(written.getMonth() + 1)} ${time}`;
-  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const label = `${pad(written.getDate())}/${pad(written.getMonth() + 1)} ${iso[1]!.slice(11)}`;
   return line.replace(STAMP_PATTERN, `[${label}] `);
 }
 
