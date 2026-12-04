@@ -68,14 +68,14 @@ describe("read dedup flow", () => {
     const text = second?.content[0]?.text ?? "";
     expect(text).toContain("[unchanged]");
     expect(text).toContain("a.ts");
-    expect(text.length).toBeLessThan(150);
+    expect(text.length).toBeLessThan(280);
   });
 
   test("hit counts bytes saved against the original output size", () => {
     writeFileSync(join(dir, "a.ts"), "y".repeat(1000));
     simulateRead("c1", "a.ts", "y".repeat(1000));
     simulateRead("c2", "a.ts", "y".repeat(1000));
-    expect(ReadDedup.drainStats().bytesSaved).toBeGreaterThan(800);
+    expect(ReadDedup.drainStats().bytesSaved).toBeGreaterThan(650);
   });
 
   test("same file read through different windows is not deduped", () => {
@@ -181,6 +181,22 @@ describe("read dedup flow", () => {
 
   test("stub references the earlier result rather than restating content", () => {
     expect(makeStub("src/foo.ts")).toContain("refer to that tool result");
+  });
+
+  test("stub carries the escape hatch — an explicit offset forces a fresh read", () => {
+    // Re-reading is the model's memory-refresh mechanism; without the hatch,
+    // a stubbed read in a long session is a dead end.
+    expect(makeStub("src/foo.ts")).toContain("explicit offset");
+  });
+
+  test("the escape hatch actually works — explicit offset bypasses dedup", () => {
+    writeFileSync(join(dir, "a.ts"), "content-here");
+    simulateRead("c1", "a.ts", "content-here");
+    const repeat = simulateRead("c2", "a.ts", "content-here");
+    expect(repeat).toBeDefined();
+    // A read with an explicit offset is a different cache key: full content.
+    const forced = simulateRead("c3", "a.ts", "content-here", { offset: 1 });
+    expect(forced).toBeUndefined();
   });
 });
 

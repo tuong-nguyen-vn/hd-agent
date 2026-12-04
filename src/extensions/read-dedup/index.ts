@@ -36,9 +36,16 @@ export function fileRevision(
 }
 
 export function makeStub(path: string): string {
+  // The escape hatch is deliberate: re-reading is the model's memory-refresh
+  // mechanism in long sessions, and a stubbed read must never be a dead end.
+  // Because the cache key includes the window, any explicit offset bypasses
+  // dedup naturally — the stub says so, turning a soft block into an
+  // informed choice.
   return (
     `[unchanged] ${path} has not changed since your earlier identical read ` +
-    `in this session — refer to that tool result instead of re-reading.`
+    `in this session — refer to that tool result instead of re-reading. ` +
+    `If you no longer have that content available, read again with an ` +
+    `explicit offset to force a fresh read.`
   );
 }
 
