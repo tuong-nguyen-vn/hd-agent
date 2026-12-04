@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Paths } from "../../shared/Paths";
 import { Renderer } from "../../shared/Renderer";
 import { Tools } from "../../shared/Tools";
+import { recordRead, registerDedupLifecycle, tryDedup } from "./dedup";
 import { buildReadRange, readFile } from "./read";
 import { renderTitlePath, type ReadTitleOutcome } from "./render";
 import { type ReadInput, readSchema } from "./schema";
@@ -32,7 +33,29 @@ export default function (pi: ExtensionAPI): void {
 
       const range = buildReadRange(start, end);
       const absolutePath = Paths.resolve(path, ctx.cwd);
+
+      // Dedup is an optimization, not a feature — fail-open absolutely:
+      // any error in this block must degrade to a plain file read, never
+      // break the read path itself.
+      try {
+        const stub = tryDedup(absolutePath, range.start, range.end);
+        if (stub !== undefined) {
+          return {
+            content: [{ type: "text", text: stub }],
+            details: undefined,
+          };
+        }
+      } catch {
+        // Fall through to the normal read.
+      }
+
       const outcome = await readFile(absolutePath, range);
+
+      try {
+        recordRead(absolutePath, range.start, range.end, outcome.body.length);
+      } catch {
+        // Cache recording is best-effort.
+      }
 
       const content: Array<{ type: "text"; text: string }> = [
         { type: "text", text: outcome.body },
@@ -119,4 +142,6 @@ export default function (pi: ExtensionAPI): void {
       });
     },
   });
+
+  registerDedupLifecycle(pi);
 }

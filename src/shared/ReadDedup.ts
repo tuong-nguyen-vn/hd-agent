@@ -7,27 +7,22 @@
  * therefore be answered with a stub instead of re-injecting the bytes.
  *
  * Deliberately simple: every failure mode of this cache is cheap and
- * self-healing — a wrong stub costs one explicit-offset re-read, because
- * the stub itself tells the model how to force a fresh read. Expensive
- * prevention (pre/post stat pairing, nanosecond revisions) protects
- * against races that effectively never happen, at a complexity cost that
- * is paid every day. mtime+size equality is treated as "unchanged", the
- * same tradeoff Claude Code, opencode, and hermes-agent all accepted.
+ * self-healing — a wrong stub costs one ranged re-read, because the stub
+ * itself tells the model how to force a fresh read. mtime+size equality is
+ * treated as "unchanged", the same tradeoff Claude Code, opencode, and
+ * hermes-agent all accepted.
  *
- * The hard boundaries that remain are the ones whose failure is NOT
- * self-healing:
- * - entries must be cleared whenever prior results leave the context
- *   (compaction, tree navigation, session switch) — a dangling reference
- *   gives the model no way to know content is missing
- * - small files are never stubbed — a hit must never cost more than it saves
+ * The hard boundary that remains: entries must be cleared whenever prior
+ * results leave the context (compaction, tree navigation, session switch),
+ * because a dangling reference gives the model no way to know content is
+ * missing.
  */
 
-export type ReadDedupVerdict = "fresh" | "hit" | "already-processed";
-
-type ReadDedupEntry = {
+export type ReadDedupEntry = {
   readonly mtimeMs: number;
   readonly size: number;
-  readonly toolCallId: string;
+  /** Length in chars of the output the model received, for the size gate. */
+  readonly contentLen: number;
 };
 
 type Stats = { reads: number; hits: number; bytesSaved: number };
@@ -38,55 +33,39 @@ export class ReadDedup {
   private static readCount = 0;
   private static bytesSaved = 0;
 
+  /**
+   * Key on the normalized range: the read tool defaults start to 1, so a
+   * bare full-file read and start=1 produce identical output and share a
+   * key. end stays as given because EOF is data-dependent.
+   */
   static key(
-    path: string,
-    offset: number | undefined,
-    limit: number | undefined
+    absolutePath: string,
+    start: number,
+    end: number | undefined
   ): string {
-    return `${path}|${offset ?? ""}|${limit ?? ""}`;
+    return `${absolutePath}|${start}|${end ?? ""}`;
   }
 
-  /**
-   * Classify one read result against the cache. "fresh" results are recorded
-   * so later repeats can hit; "hit" means the fingerprint matches an entry
-   * already represented in the model's context.
-   */
-  static classify(args: {
-    key: string;
-    toolCallId: string;
-    mtimeMs: number;
-    size: number;
-  }): ReadDedupVerdict {
-    const existing = this.entries.get(args.key);
-    // If the extension is ever instantiated twice in one process, the second
-    // handler pass must not treat the first pass's fresh read as a hit.
-    if (existing?.toolCallId === args.toolCallId) {
-      return "already-processed";
-    }
+  static lookup(key: string): ReadDedupEntry | undefined {
+    return this.entries.get(key);
+  }
+
+  static store(key: string, entry: ReadDedupEntry): void {
+    this.entries.set(key, entry);
+  }
+
+  static recordRead(): void {
     this.readCount++;
-    if (
-      existing &&
-      existing.mtimeMs === args.mtimeMs &&
-      existing.size === args.size
-    ) {
-      this.hitCount++;
-      return "hit";
-    }
-    this.entries.set(args.key, {
-      mtimeMs: args.mtimeMs,
-      size: args.size,
-      toolCallId: args.toolCallId,
-    });
-    return "fresh";
   }
 
   static recordHit(bytesReplaced: number): void {
+    this.hitCount++;
     this.bytesSaved += Math.max(0, bytesReplaced);
   }
 
   /** Drop every entry whose key belongs to the given path (any window). */
-  static invalidatePath(path: string): void {
-    const prefix = `${path}|`;
+  static invalidatePath(absolutePath: string): void {
+    const prefix = `${absolutePath}|`;
     for (const key of [...this.entries.keys()]) {
       if (key.startsWith(prefix)) {
         this.entries.delete(key);
