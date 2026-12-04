@@ -3,7 +3,12 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ReadDedup } from "../../shared/ReadDedup";
-import { handleReadResult, makeStub } from "./index";
+import {
+  beginReadCall,
+  fileRevision,
+  makeStub,
+  processReadResult,
+} from "./index";
 
 let dir: string;
 
@@ -20,7 +25,15 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function readResult(
+function call(
+  toolCallId: string,
+  path: string,
+  input: Record<string, unknown> = {}
+) {
+  return { toolCallId, input: { path, ...input } };
+}
+
+function result(
   toolCallId: string,
   path: string,
   text: string,
@@ -34,19 +47,23 @@ function readResult(
   };
 }
 
-describe("handleReadResult", () => {
-  test("first read returns undefined (passes through), repeat returns the stub", () => {
-    writeFileSync(join(dir, "a.ts"), "x".repeat(500));
-    const first = handleReadResult(
-      readResult("c1", "a.ts", "x".repeat(500)),
-      dir
-    );
-    expect(first).toBeUndefined();
+/** Simulate one full read cycle: pre-stat, then result processing. */
+function simulateRead(
+  toolCallId: string,
+  path: string,
+  text: string,
+  input: Record<string, unknown> = {}
+) {
+  beginReadCall(call(toolCallId, path, input), dir);
+  return processReadResult(result(toolCallId, path, text, input), dir);
+}
 
-    const second = handleReadResult(
-      readResult("c2", "a.ts", "x".repeat(500)),
-      dir
-    );
+describe("read dedup flow", () => {
+  test("first read passes through, exact repeat returns the stub", () => {
+    writeFileSync(join(dir, "a.ts"), "x".repeat(500));
+    expect(simulateRead("c1", "a.ts", "x".repeat(500))).toBeUndefined();
+
+    const second = simulateRead("c2", "a.ts", "x".repeat(500));
     expect(second).toBeDefined();
     const text = second?.content[0]?.text ?? "";
     expect(text).toContain("[unchanged]");
@@ -56,38 +73,52 @@ describe("handleReadResult", () => {
 
   test("hit counts bytes saved against the original output size", () => {
     writeFileSync(join(dir, "a.ts"), "y".repeat(1000));
-    handleReadResult(readResult("c1", "a.ts", "y".repeat(1000)), dir);
-    handleReadResult(readResult("c2", "a.ts", "y".repeat(1000)), dir);
-    expect(ReadDedup.stats().bytesSaved).toBeGreaterThan(800);
+    simulateRead("c1", "a.ts", "y".repeat(1000));
+    simulateRead("c2", "a.ts", "y".repeat(1000));
+    expect(ReadDedup.drainStats().bytesSaved).toBeGreaterThan(800);
   });
 
   test("same file read through different windows is not deduped", () => {
     writeFileSync(join(dir, "a.ts"), "z".repeat(500));
-    handleReadResult(
-      readResult("c1", "a.ts", "z".repeat(100), { offset: 1, limit: 100 }),
-      dir
-    );
-    const other = handleReadResult(
-      readResult("c2", "a.ts", "z".repeat(100), { offset: 100, limit: 100 }),
-      dir
-    );
-    expect(other).toBeUndefined();
+    simulateRead("c1", "a.ts", "z".repeat(100), { offset: 1, limit: 100 });
+    expect(
+      simulateRead("c2", "a.ts", "z".repeat(100), { offset: 100, limit: 100 })
+    ).toBeUndefined();
   });
 
-  test("modified file is not deduped", () => {
+  test("file modified between reads is not deduped", () => {
     writeFileSync(join(dir, "a.ts"), "before");
-    handleReadResult(readResult("c1", "a.ts", "before"), dir);
-    // Force a different mtime by writing with different content length.
+    simulateRead("c1", "a.ts", "before");
     writeFileSync(join(dir, "a.ts"), "after-and-longer");
-    const result = handleReadResult(
-      readResult("c2", "a.ts", "after-and-longer"),
-      dir
-    );
-    expect(result).toBeUndefined();
+    expect(simulateRead("c2", "a.ts", "after-and-longer")).toBeUndefined();
+  });
+
+  test("file modified mid-read is never recorded — the core race fix", () => {
+    // The original design stat'ed the file only after the read finished.
+    // A write landing between the read and that stat would pair new
+    // metadata with old bytes, making every later read return a stub for
+    // content the model never received. Pre/post revision comparison makes
+    // this read untrusted instead.
+    writeFileSync(join(dir, "a.ts"), "before");
+    beginReadCall(call("c1", "a.ts"), dir);
+    // The write lands while the read is in flight.
+    writeFileSync(join(dir, "a.ts"), "during-write-longer");
+    expect(
+      processReadResult(result("c1", "a.ts", "before"), dir)
+    ).toBeUndefined();
+
+    // The next read must be a fresh full read, not a stub against the
+    // untrusted first read.
+    const next = simulateRead("c2", "a.ts", "during-write-longer");
+    expect(next).toBeUndefined();
+    // And only after that trusted read may a further repeat dedup.
+    const repeat = simulateRead("c3", "a.ts", "during-write-longer");
+    expect(repeat).toBeDefined();
   });
 
   test("image results are never deduped", () => {
     writeFileSync(join(dir, "img.png"), "png-bytes");
+    beginReadCall(call("c1", "img.png"), dir);
     const event = {
       toolCallId: "c1",
       input: { path: "img.png" },
@@ -97,40 +128,78 @@ describe("handleReadResult", () => {
       ],
       isError: false,
     };
-    expect(handleReadResult(event, dir)).toBeUndefined();
+    expect(processReadResult(event, dir)).toBeUndefined();
   });
 
   test("error results are never deduped", () => {
     writeFileSync(join(dir, "a.ts"), "content");
+    beginReadCall(call("c1", "a.ts"), dir);
     const event = {
       toolCallId: "c1",
       input: { path: "a.ts" },
       content: [{ type: "text", text: "File not found" }],
       isError: true,
     };
-    expect(handleReadResult(event, dir)).toBeUndefined();
+    expect(processReadResult(event, dir)).toBeUndefined();
   });
 
   test("missing files are never deduped", () => {
+    beginReadCall(call("c1", "does-not-exist.ts"), dir);
     const event = {
       toolCallId: "c1",
       input: { path: "does-not-exist.ts" },
       content: [{ type: "text", text: "" }],
       isError: false,
     };
-    expect(handleReadResult(event, dir)).toBeUndefined();
+    expect(processReadResult(event, dir)).toBeUndefined();
   });
 
   test("the same tool result processed twice never stubs the first read", () => {
-    // Double-instantiated extensions deliver the same event to two handlers
-    // sharing module state; the second pass must recognize the toolCallId.
+    // Double-instantiated extensions deliver the same events to two handlers
+    // sharing module state; the second pass must recognize the consumed call.
     writeFileSync(join(dir, "a.ts"), "x".repeat(300));
-    const event = readResult("c1", "a.ts", "x".repeat(300));
-    expect(handleReadResult(event, dir)).toBeUndefined();
-    expect(handleReadResult(event, dir)).toBeUndefined();
+    beginReadCall(call("c1", "a.ts"), dir);
+    beginReadCall(call("c1", "a.ts"), dir);
+    const event = result("c1", "a.ts", "x".repeat(300));
+    expect(processReadResult(event, dir)).toBeUndefined();
+    expect(processReadResult(event, dir)).toBeUndefined();
+  });
+
+  test("result without a matching tool_call passes through harmlessly", () => {
+    writeFileSync(join(dir, "a.ts"), "x".repeat(300));
+    expect(
+      processReadResult(result("orphan", "a.ts", "x".repeat(300)), dir)
+    ).toBeUndefined();
+  });
+
+  test("relative and canonical paths of the same file share one entry", () => {
+    writeFileSync(join(dir, "a.ts"), "shared");
+    simulateRead("c1", "a.ts", "shared");
+    const repeat = simulateRead("c2", "./a.ts", "shared");
+    expect(repeat).toBeDefined();
   });
 
   test("stub references the earlier result rather than restating content", () => {
     expect(makeStub("src/foo.ts")).toContain("refer to that tool result");
+  });
+});
+
+describe("fileRevision", () => {
+  test("revision changes when content is appended", () => {
+    writeFileSync(join(dir, "a.ts"), "one");
+    const first = fileRevision("a.ts", dir);
+    writeFileSync(join(dir, "a.ts"), "one-two");
+    const second = fileRevision("a.ts", dir);
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(first?.revision).not.toBe(second?.revision);
+  });
+
+  test("missing files return undefined", () => {
+    expect(fileRevision("nope.ts", dir)).toBeUndefined();
+  });
+
+  test("directories return undefined", () => {
+    expect(fileRevision(".", dir)).toBeUndefined();
   });
 });
