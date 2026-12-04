@@ -4,6 +4,31 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ReadDedup } from "../../shared/ReadDedup";
 
 const STATS_PATH = `${process.env.HOME}/.pi/read-dedup-stats.jsonl`;
+const ERRORS_PATH = `${process.env.HOME}/.pi/read-dedup-errors.jsonl`;
+
+// Fail-open means dedup errors degrade to a plain read — invisible by
+// design. But a permanently broken dedup must not be invisible forever:
+// it would show up only as a mysteriously zero hit rate in the stats.
+// Each distinct error is therefore appended to the error log exactly
+// once per process — same pattern as next-action's reporting.
+const reported = new Set<string>();
+export function reportOnce(where: string, err: unknown): void {
+  const key = `${where}:${err instanceof Error ? err.message : String(err)}`;
+  if (reported.has(key)) {
+    return;
+  }
+  reported.add(key);
+  try {
+    const line = JSON.stringify({
+      ts: new Date().toISOString(),
+      where,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    appendFileSync(ERRORS_PATH, line + "\n");
+  } catch {
+    // Reporting itself must never break the read path either.
+  }
+}
 
 // Below this size the stub (~230 chars) saves too little to be worth the
 // reference indirection — and for the smallest files it would actually cost

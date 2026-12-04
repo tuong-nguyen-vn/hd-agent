@@ -2,7 +2,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Paths } from "../../shared/Paths";
 import { Renderer } from "../../shared/Renderer";
 import { Tools } from "../../shared/Tools";
-import { recordRead, registerDedupLifecycle, tryDedup } from "./dedup";
+import {
+  recordRead,
+  registerDedupLifecycle,
+  reportOnce,
+  tryDedup,
+} from "./dedup";
 import { buildReadRange, readFile } from "./read";
 import { renderTitlePath, type ReadTitleOutcome } from "./render";
 import { type ReadInput, readSchema } from "./schema";
@@ -45,16 +50,18 @@ export default function (pi: ExtensionAPI): void {
             details: undefined,
           };
         }
-      } catch {
-        // Fall through to the normal read.
+      } catch (err) {
+        // Fall through to the normal read — but a permanently broken dedup
+        // must not be invisible; each distinct error is logged once.
+        reportOnce("tryDedup", err);
       }
 
       const outcome = await readFile(absolutePath, range);
 
       try {
         recordRead(absolutePath, range.start, range.end, outcome.body.length);
-      } catch {
-        // Cache recording is best-effort.
+      } catch (err) {
+        reportOnce("recordRead", err);
       }
 
       const content: Array<{ type: "text"; text: string }> = [
