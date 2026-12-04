@@ -60,10 +60,10 @@ function simulateRead(
 
 describe("read dedup flow", () => {
   test("first read passes through, exact repeat returns the stub", () => {
-    writeFileSync(join(dir, "a.ts"), "x".repeat(500));
-    expect(simulateRead("c1", "a.ts", "x".repeat(500))).toBeUndefined();
+    writeFileSync(join(dir, "a.ts"), "x".repeat(2000));
+    expect(simulateRead("c1", "a.ts", "x".repeat(2000))).toBeUndefined();
 
-    const second = simulateRead("c2", "a.ts", "x".repeat(500));
+    const second = simulateRead("c2", "a.ts", "x".repeat(2000));
     expect(second).toBeDefined();
     const text = second?.content[0]?.text ?? "";
     expect(text).toContain("[unchanged]");
@@ -72,17 +72,17 @@ describe("read dedup flow", () => {
   });
 
   test("hit counts bytes saved against the original output size", () => {
-    writeFileSync(join(dir, "a.ts"), "y".repeat(1000));
-    simulateRead("c1", "a.ts", "y".repeat(1000));
-    simulateRead("c2", "a.ts", "y".repeat(1000));
-    expect(ReadDedup.drainStats().bytesSaved).toBeGreaterThan(650);
+    writeFileSync(join(dir, "a.ts"), "y".repeat(2000));
+    simulateRead("c1", "a.ts", "y".repeat(2000));
+    simulateRead("c2", "a.ts", "y".repeat(2000));
+    expect(ReadDedup.drainStats().bytesSaved).toBeGreaterThan(1500);
   });
 
   test("same file read through different windows is not deduped", () => {
-    writeFileSync(join(dir, "a.ts"), "z".repeat(500));
-    simulateRead("c1", "a.ts", "z".repeat(100), { offset: 1, limit: 100 });
+    writeFileSync(join(dir, "a.ts"), "z".repeat(2000));
+    simulateRead("c1", "a.ts", "z".repeat(1500), { offset: 1, limit: 100 });
     expect(
-      simulateRead("c2", "a.ts", "z".repeat(100), { offset: 100, limit: 100 })
+      simulateRead("c2", "a.ts", "z".repeat(1500), { offset: 100, limit: 100 })
     ).toBeUndefined();
   });
 
@@ -99,20 +99,20 @@ describe("read dedup flow", () => {
     // metadata with old bytes, making every later read return a stub for
     // content the model never received. Pre/post revision comparison makes
     // this read untrusted instead.
-    writeFileSync(join(dir, "a.ts"), "before");
+    writeFileSync(join(dir, "a.ts"), "b".repeat(2000));
     beginReadCall(call("c1", "a.ts"), dir);
     // The write lands while the read is in flight.
-    writeFileSync(join(dir, "a.ts"), "during-write-longer");
+    writeFileSync(join(dir, "a.ts"), "d".repeat(2000));
     expect(
-      processReadResult(result("c1", "a.ts", "before"), dir)
+      processReadResult(result("c1", "a.ts", "b".repeat(2000)), dir)
     ).toBeUndefined();
 
     // The next read must be a fresh full read, not a stub against the
     // untrusted first read.
-    const next = simulateRead("c2", "a.ts", "during-write-longer");
+    const next = simulateRead("c2", "a.ts", "d".repeat(2000));
     expect(next).toBeUndefined();
     // And only after that trusted read may a further repeat dedup.
-    const repeat = simulateRead("c3", "a.ts", "during-write-longer");
+    const repeat = simulateRead("c3", "a.ts", "d".repeat(2000));
     expect(repeat).toBeDefined();
   });
 
@@ -173,9 +173,25 @@ describe("read dedup flow", () => {
   });
 
   test("relative and canonical paths of the same file share one entry", () => {
-    writeFileSync(join(dir, "a.ts"), "shared");
-    simulateRead("c1", "a.ts", "shared");
-    const repeat = simulateRead("c2", "./a.ts", "shared");
+    writeFileSync(join(dir, "a.ts"), "s".repeat(2000));
+    simulateRead("c1", "a.ts", "s".repeat(2000));
+    const repeat = simulateRead("c2", "./a.ts", "s".repeat(2000));
+    expect(repeat).toBeDefined();
+  });
+
+  test("small files are never stubbed — a hit must never be a net loss", () => {
+    // The stub costs ~230 chars; below the gate it would replace less than
+    // it costs, making the context more expensive than no cache at all.
+    writeFileSync(join(dir, "tiny.txt"), "small");
+    simulateRead("c1", "tiny.txt", "small");
+    const repeat = simulateRead("c2", "tiny.txt", "small");
+    expect(repeat).toBeUndefined();
+  });
+
+  test("files just above the gate are stubbed", () => {
+    writeFileSync(join(dir, "big.ts"), "b".repeat(1200));
+    simulateRead("c1", "big.ts", "b".repeat(1200));
+    const repeat = simulateRead("c2", "big.ts", "b".repeat(1200));
     expect(repeat).toBeDefined();
   });
 
@@ -190,12 +206,12 @@ describe("read dedup flow", () => {
   });
 
   test("the escape hatch actually works — explicit offset bypasses dedup", () => {
-    writeFileSync(join(dir, "a.ts"), "content-here");
-    simulateRead("c1", "a.ts", "content-here");
-    const repeat = simulateRead("c2", "a.ts", "content-here");
+    writeFileSync(join(dir, "a.ts"), "c".repeat(2000));
+    simulateRead("c1", "a.ts", "c".repeat(2000));
+    const repeat = simulateRead("c2", "a.ts", "c".repeat(2000));
     expect(repeat).toBeDefined();
     // A read with an explicit offset is a different cache key: full content.
-    const forced = simulateRead("c3", "a.ts", "content-here", { offset: 1 });
+    const forced = simulateRead("c3", "a.ts", "c".repeat(2000), { offset: 1 });
     expect(forced).toBeUndefined();
   });
 });

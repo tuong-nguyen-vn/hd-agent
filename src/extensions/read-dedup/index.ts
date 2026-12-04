@@ -5,6 +5,12 @@ import { ReadDedup } from "../../shared/ReadDedup";
 
 const STATS_PATH = `${process.env.HOME}/.pi/read-dedup-stats.jsonl`;
 
+// Below this size the stub (~230 chars) saves too little to be worth the
+// reference indirection — and for the smallest files it would actually cost
+// more than the content it replaces. The gate is deliberately coarse: exact
+// savings do not matter, only that a hit is never a net loss.
+export const MIN_STUBBABLE_BYTES = 1024;
+
 /**
  * Filesystem revision string, modeled on pi's own getFileRevision: inode
  * and ctime included so metadata-preserving rewrite tricks (copy-rename
@@ -130,7 +136,14 @@ export function processReadResult(
     return undefined;
   }
 
+  // Fail toward the full read, never toward the stub: the stub is only worth
+  // serving when it replaces meaningfully more bytes than it costs. A small
+  // file would make the stub LONGER than the content it replaces — a cache
+  // hit that makes the context more expensive is worse than no cache at all.
   const original = event.content[0].text ?? "";
+  if (original.length < MIN_STUBBABLE_BYTES) {
+    return undefined;
+  }
   const stub = makeStub(input.path);
   ReadDedup.recordHit(original.length - stub.length);
   return { content: [{ type: "text", text: stub }] };
