@@ -137,11 +137,33 @@ export default function nextAction(pi: ExtensionAPI): void {
   // ever receives events, so capabilities are contributed from inside event
   // handlers — the probe instance's pi object would throw "runtime not
   // initialized" deep inside terminal input handling and crash the TUI.
+  // A captured ctx becomes stale after session replacement or /reload,
+  // and pi guards EVERY access — even reading `.hasUI` — with assertActive,
+  // which throws. These closures fire from inside terminal input handling,
+  // where a throw propagates uncaught and kills the process, so staleness
+  // can only be handled one way: treat the throw as the signal that the
+  // context is dead and do nothing.
+  function liveCtx(): ExtensionContext | undefined {
+    try {
+      if (lastCtx?.hasUI) {
+        return lastCtx;
+      }
+    } catch {
+      lastCtx = undefined;
+    }
+    return undefined;
+  }
+
   function contributeCapabilities(ctx: ExtensionContext): void {
     lastCtx = ctx;
     NextActionLine.setRenderTrigger(() => {
-      if (lastCtx) {
-        render(lastCtx);
+      const ctx = liveCtx();
+      if (ctx) {
+        try {
+          render(ctx);
+        } catch {
+          // Stale mid-render — same handling as above.
+        }
       }
     });
     // pi's extension-facing sendUserMessage returns void (loader.js does not
@@ -152,14 +174,24 @@ export default function nextAction(pi: ExtensionAPI): void {
       try {
         void pi.sendUserMessage(text);
       } catch {
-        if (lastCtx?.hasUI) {
-          lastCtx.ui.setEditorText(text);
+        const ctx = liveCtx();
+        if (ctx) {
+          try {
+            ctx.ui.setEditorText(text);
+          } catch {
+            // Stale mid-fallback — nothing left to do.
+          }
         }
       }
     });
     NextActionLine.setOnClearUi(() => {
-      if (lastCtx?.hasUI) {
-        lastCtx.ui.setWidget("next-action", undefined);
+      const ctx = liveCtx();
+      if (ctx) {
+        try {
+          ctx.ui.setWidget("next-action", undefined);
+        } catch {
+          // Stale mid-clear — the widget dies with its session anyway.
+        }
       }
     });
   }
