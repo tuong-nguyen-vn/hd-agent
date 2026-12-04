@@ -115,3 +115,44 @@ When revisiting, bring data and answer in order:
 - UX inventory verified saturated 2026-12-02: every gap is either shipped,
   pi-core territory, or not worth building. Future UX work should be
   friction-driven from real usage, not brainstormed.
+
+## Measurement checkpoint — end of week 2026-12-12 (user directive 2026-12-04)
+
+Do NOT measure before this date. A first measurement attempt on 2026-12-04
+was methodologically invalid and its numbers must be discarded:
+
+- Merge time ≠ deployment time. Extensions load from the user-level cached
+  copy, so "after" sessions kept running the old build until pi was actually
+  restarted/upgraded. Both groups measured the same code.
+- The post-merge sample was ~1.5k messages vs 45.8k baseline — a handful of
+  sessions, many of them the sessions that BUILT the features (self-referential
+  noise).
+- A valid window starts only after pi is verifiably running the new build
+  and covers at least a week of ordinary use.
+
+Preliminary-invalidated findings (kept as hypotheses only, must re-measure):
+
+1. Cache-hit ratio showed no movement (88.8% → 88.4%) — but measured across
+   the deployment confound, so this proves nothing either way. If it still
+   shows nothing after a valid window, accept the structural read: minute-resolution
+   datetime already stabilizes the prefix within a minute, and past that the
+   messages/tool results dominate invalidation — the environment-block move
+   was inert. Real lever remains the pi section-system.
+2. Shell-read duplication measured 4.3% (simple single-file shell reads only)
+   vs 10.3% for the read tool — likely real since it is independent of build
+   deployment, but the capture misses piped/variable commands. Tentative
+   decision stands: coverage gap not worth engineering.
+3. Offload presence in 46% of deep sessions — contaminated by build sessions,
+   re-measure with a clean window.
+
+New items added to the checkpoint by 2026-12-04 work:
+
+4. Read-dedup (#60): read `~/.pi/read-dedup-stats.jsonl` — hits/reads ratio
+   vs the 10.3% journal baseline. Near-zero with heavy re-reading means dead
+   feature or model escape-hatch abuse; check `~/.pi/read-dedup-errors.jsonl`
+   for fail-open throws first. Negative result = remove the feature, per the
+   monitoring plan in the PR body. Also grep journals for `[unchanged]` and
+   inspect how the model reacts right after each stub.
+5. Staleness/error-reporting instrumentation (#62): if
+   `~/.pi/next-action-errors.jsonl` has entries, they are real defects —
+   investigate, do not ignore.
