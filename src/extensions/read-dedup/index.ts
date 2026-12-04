@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ReadDedup } from "../../shared/ReadDedup";
@@ -11,31 +11,17 @@ const STATS_PATH = `${process.env.HOME}/.pi/read-dedup-stats.jsonl`;
 // savings do not matter, only that a hit is never a net loss.
 export const MIN_STUBBABLE_BYTES = 1024;
 
-/**
- * Filesystem revision string, modeled on pi's own getFileRevision: inode
- * and ctime included so metadata-preserving rewrite tricks (copy-rename
- * cycles, mtime restoration) still change the fingerprint.
- */
-export function fileRevision(
+function statFile(
   path: string,
   cwd: string
-): { revision: string; canonical: string } | undefined {
+): { mtimeMs: number; size: number; absolute: string } | undefined {
   try {
     const absolute = resolve(cwd, path);
-    let canonical = absolute;
-    try {
-      canonical = realpathSync(absolute);
-    } catch {
-      // File may not exist yet; fall back to the unresolved absolute path.
-    }
-    const stat = statSync(canonical, { bigint: true });
+    const stat = statSync(absolute);
     if (!stat.isFile()) {
       return undefined;
     }
-    return {
-      revision: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
-      canonical,
-    };
+    return { mtimeMs: stat.mtimeMs, size: stat.size, absolute };
   } catch {
     return undefined;
   }
@@ -78,18 +64,6 @@ function parseReadInput(input: Record<string, unknown>):
   };
 }
 
-export function beginReadCall(
-  event: { toolCallId: string; input: Record<string, unknown> },
-  cwd: string
-): void {
-  const input = parseReadInput(event.input);
-  if (!input) {
-    return;
-  }
-  const stat = fileRevision(input.path, cwd);
-  ReadDedup.beginRead(event.toolCallId, stat?.revision ?? null);
-}
-
 export function processReadResult(
   event: {
     toolCallId: string;
@@ -103,16 +77,6 @@ export function processReadResult(
   if (!input) {
     return undefined;
   }
-
-  // Consume the pending pre-execution revision exactly once per call, even
-  // when the result is unusable — otherwise a later unrelated read result
-  // could pair with the wrong pre-stat.
-  const post = fileRevision(input.path, cwd);
-  const end = ReadDedup.endRead(event.toolCallId, post?.revision ?? null);
-  if (!end) {
-    return undefined;
-  }
-
   if (event.isError) {
     return undefined;
   }
@@ -120,26 +84,24 @@ export function processReadResult(
   if (event.content.length !== 1 || event.content[0]?.type !== "text") {
     return undefined;
   }
-  if ("untrusted" in end) {
-    return undefined;
-  }
-  if (!post) {
+
+  const stat = statFile(input.path, cwd);
+  if (!stat) {
     return undefined;
   }
 
   const verdict = ReadDedup.classify({
-    key: ReadDedup.key(post.canonical, input.offset, input.limit),
+    key: ReadDedup.key(stat.absolute, input.offset, input.limit),
     toolCallId: event.toolCallId,
-    revision: end.revision,
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
   });
   if (verdict !== "hit") {
     return undefined;
   }
 
   // Fail toward the full read, never toward the stub: the stub is only worth
-  // serving when it replaces meaningfully more bytes than it costs. A small
-  // file would make the stub LONGER than the content it replaces — a cache
-  // hit that makes the context more expensive is worse than no cache at all.
+  // serving when it replaces meaningfully more bytes than it costs.
   const original = event.content[0].text ?? "";
   if (original.length < MIN_STUBBABLE_BYTES) {
     return undefined;
@@ -153,35 +115,22 @@ export function processReadResult(
  * Dedup repeated identical reads. Journals measure ~10% of read calls and
  * ~13% of read output bytes as exact repeats (path + offset + limit) of an
  * unchanged file — mostly pathological full-file re-reads after compaction
- * or in loops. The disk read still runs (disk IO is cheap; tokens are not),
- * but the model receives a one-line stub instead of the bytes it already has.
+ * or in loops. The disk read still runs (disk IO is cheap; tokens decide
+ * how fast every later turn runs), but the model receives a one-line stub
+ * instead of the bytes it already has.
  *
  * Entries are cleared on compaction, tree navigation, and session switches,
  * because the earlier result the stub refers to must still be in context.
  */
 export default function (pi: ExtensionAPI): void {
-  pi.on("tool_call", (event, ctx) => {
-    if (event.toolName !== "read") {
-      return undefined;
-    }
-    beginReadCall(
-      {
-        toolCallId: event.toolCallId,
-        input: event.input as Record<string, unknown>,
-      },
-      ctx.cwd ?? process.cwd()
-    );
-    return undefined;
-  });
-
   pi.on("tool_result", (event, ctx) => {
     if (event.toolName === "write" || event.toolName === "edit") {
       const input = event.input as ReadInput;
       if (typeof input.path === "string") {
-        const stat = fileRevision(input.path, ctx.cwd ?? process.cwd());
-        ReadDedup.invalidatePath(
-          stat?.canonical ?? resolve(ctx.cwd ?? process.cwd(), input.path)
-        );
+        const stat = statFile(input.path, ctx.cwd ?? process.cwd());
+        if (stat) {
+          ReadDedup.invalidatePath(stat.absolute);
+        }
       }
       return undefined;
     }

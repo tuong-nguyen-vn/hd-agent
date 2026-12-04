@@ -1,33 +1,32 @@
 /**
  * Session-scoped memoization metadata for read tool results.
  *
- * The cache does not store file content — only the filesystem revision
- * (dev + inode + size + mtime/ctime nanoseconds) of the read that produced
- * output the model already has. A repeat read of the same path+range with
- * an unchanged revision can therefore be answered with a stub instead of
- * re-injecting the bytes.
+ * The cache does not store file content — only the stat fingerprint
+ * (mtime + size) of the read that produced output the model already has.
+ * A repeat read of the same path+range with an unchanged fingerprint can
+ * therefore be answered with a stub instead of re-injecting the bytes.
  *
- * The revision is captured twice per read — before and after execution —
- * and the result is only cacheable when both captures match. A post-only
- * stat can pair new metadata with old bytes when a write lands mid-read,
- * which would make later reads return a stub for content the model never
- * received. That race is the primary correctness risk of the design.
+ * Deliberately simple: every failure mode of this cache is cheap and
+ * self-healing — a wrong stub costs one explicit-offset re-read, because
+ * the stub itself tells the model how to force a fresh read. Expensive
+ * prevention (pre/post stat pairing, nanosecond revisions) protects
+ * against races that effectively never happen, at a complexity cost that
+ * is paid every day. mtime+size equality is treated as "unchanged", the
+ * same tradeoff Claude Code, opencode, and hermes-agent all accepted.
  *
- * Correctness boundaries:
- * - keyed on the exact input (canonical path, offset, limit); different
- *   windows never share entries
- * - revision equality is treated as "unchanged", accepting the theoretical
- *   risk of metadata-preserving rewrites (industry-standard tradeoff)
+ * The hard boundaries that remain are the ones whose failure is NOT
+ * self-healing:
  * - entries must be cleared whenever prior results leave the context
- *   (compaction, tree navigation, session switch)
- * - toolCallId dedup protects against double-instantiated extensions turning
- *   the first genuine read into a stub
+ *   (compaction, tree navigation, session switch) — a dangling reference
+ *   gives the model no way to know content is missing
+ * - small files are never stubbed — a hit must never cost more than it saves
  */
 
 export type ReadDedupVerdict = "fresh" | "hit" | "already-processed";
 
 type ReadDedupEntry = {
-  readonly revision: string;
+  readonly mtimeMs: number;
+  readonly size: number;
   readonly toolCallId: string;
 };
 
@@ -35,7 +34,6 @@ type Stats = { reads: number; hits: number; bytesSaved: number };
 
 export class ReadDedup {
   private static entries = new Map<string, ReadDedupEntry>();
-  private static pending = new Map<string, string | null>();
   private static hitCount = 0;
   private static readCount = 0;
   private static bytesSaved = 0;
@@ -49,58 +47,34 @@ export class ReadDedup {
   }
 
   /**
-   * Record the pre-execution revision for a read call. `null` means the
-   * file could not be stat'ed, which disables caching for this call.
-   */
-  static beginRead(toolCallId: string, revision: string | null): void {
-    // Guard against double-instantiated extensions recording twice.
-    if (!this.pending.has(toolCallId)) {
-      this.pending.set(toolCallId, revision);
-    }
-  }
-
-  /**
-   * Close out a read call. Returns the trusted revision only when the
-   * pre- and post-execution revisions match — proof the file did not move
-   * while the bytes were being read. Returns undefined when no begin was
-   * recorded (already consumed, or double delivery).
-   */
-  static endRead(
-    toolCallId: string,
-    postRevision: string | null
-  ): { revision: string } | { untrusted: true } | undefined {
-    if (!this.pending.has(toolCallId)) {
-      return undefined;
-    }
-    const pre = this.pending.get(toolCallId) ?? null;
-    this.pending.delete(toolCallId);
-    if (pre === null || postRevision === null || pre !== postRevision) {
-      return { untrusted: true };
-    }
-    return { revision: pre };
-  }
-
-  /**
    * Classify one read result against the cache. "fresh" results are recorded
-   * so later repeats can hit; "hit" means the revision matches an entry
+   * so later repeats can hit; "hit" means the fingerprint matches an entry
    * already represented in the model's context.
    */
   static classify(args: {
     key: string;
     toolCallId: string;
-    revision: string;
+    mtimeMs: number;
+    size: number;
   }): ReadDedupVerdict {
     const existing = this.entries.get(args.key);
+    // If the extension is ever instantiated twice in one process, the second
+    // handler pass must not treat the first pass's fresh read as a hit.
     if (existing?.toolCallId === args.toolCallId) {
       return "already-processed";
     }
     this.readCount++;
-    if (existing && existing.revision === args.revision) {
+    if (
+      existing &&
+      existing.mtimeMs === args.mtimeMs &&
+      existing.size === args.size
+    ) {
       this.hitCount++;
       return "hit";
     }
     this.entries.set(args.key, {
-      revision: args.revision,
+      mtimeMs: args.mtimeMs,
+      size: args.size,
       toolCallId: args.toolCallId,
     });
     return "fresh";
@@ -123,7 +97,6 @@ export class ReadDedup {
   /** Drop all entries — required when prior read results leave the context. */
   static clear(): void {
     this.entries.clear();
-    this.pending.clear();
   }
 
   /**
@@ -144,7 +117,6 @@ export class ReadDedup {
 
   static resetForTests(): void {
     this.entries.clear();
-    this.pending.clear();
     this.hitCount = 0;
     this.readCount = 0;
     this.bytesSaved = 0;
