@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -16,6 +17,7 @@ import { generateOptions } from "./options";
 // only happens when it passes, which for typical coding sessions is a
 // minority of turns. Options generation caps output at ~120 tokens.
 const MAX_OPTIONS = 4;
+const DEBUG_LOG = `${process.env.HOME}/.pi/next-action-errors.jsonl`;
 
 export default function nextAction(pi: ExtensionAPI): void {
   // Note: pi may instantiate this extension twice (package entry plus
@@ -154,6 +156,34 @@ export default function nextAction(pi: ExtensionAPI): void {
     return undefined;
   }
 
+  // A stale ctx is a pi invariant, not a bug — silence is correct there.
+  // Anything else reaching these catches is unexpected and must not die
+  // silently, but reporting must never throw either (this is input-path
+  // code), so each distinct error is appended to the debug log exactly
+  // once per process.
+  const reported = new Set<string>();
+  function reportOnce(where: string, err: unknown): void {
+    const key = `${where}:${err instanceof Error ? err.message : String(err)}`;
+    if (reported.has(key)) {
+      return;
+    }
+    reported.add(key);
+    try {
+      const line = JSON.stringify({
+        ts: new Date().toISOString(),
+        where,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      appendFileSync(DEBUG_LOG, line + "\n");
+    } catch {
+      // Reporting must never break the input path either.
+    }
+  }
+
+  function isStaleError(err: unknown): boolean {
+    return err instanceof Error && err.message.includes("stale");
+  }
+
   function contributeCapabilities(ctx: ExtensionContext): void {
     lastCtx = ctx;
     NextActionLine.setRenderTrigger(() => {
@@ -161,8 +191,10 @@ export default function nextAction(pi: ExtensionAPI): void {
       if (ctx) {
         try {
           render(ctx);
-        } catch {
-          // Stale mid-render — same handling as above.
+        } catch (err) {
+          if (!isStaleError(err)) {
+            reportOnce("render", err);
+          }
         }
       }
     });
@@ -171,15 +203,25 @@ export default function nextAction(pi: ExtensionAPI): void {
     // The try/catch is not paranoia: a throw inside terminal input handling
     // propagates uncaught and kills the process.
     NextActionLine.setOnSend((text) => {
+      let sendFailed = false;
       try {
         void pi.sendUserMessage(text);
-      } catch {
-        const ctx = liveCtx();
-        if (ctx) {
-          try {
-            ctx.ui.setEditorText(text);
-          } catch {
-            // Stale mid-fallback — nothing left to do.
+      } catch (err) {
+        sendFailed = true;
+        // sendUserMessage failing is not a staleness invariant — it means
+        // the message did not go out. Always worth one report.
+        reportOnce("sendUserMessage", err);
+      }
+      if (!sendFailed) {
+        return;
+      }
+      const ctx = liveCtx();
+      if (ctx) {
+        try {
+          ctx.ui.setEditorText(text);
+        } catch (err) {
+          if (!isStaleError(err)) {
+            reportOnce("setEditorText", err);
           }
         }
       }
@@ -189,8 +231,10 @@ export default function nextAction(pi: ExtensionAPI): void {
       if (ctx) {
         try {
           ctx.ui.setWidget("next-action", undefined);
-        } catch {
-          // Stale mid-clear — the widget dies with its session anyway.
+        } catch (err) {
+          if (!isStaleError(err)) {
+            reportOnce("clearWidget", err);
+          }
         }
       }
     });

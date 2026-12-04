@@ -1,7 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, rmSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { NextActionLine } from "../../shared/NextActionLine";
 import nextAction from "./index";
+
+const DEBUG_LOG = `${process.env.HOME}/.pi/next-action-errors.jsonl`;
+
+function readLog(): { where: string; error: string }[] {
+  try {
+    return readFileSync(DEBUG_LOG, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+}
 
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 
@@ -54,6 +68,7 @@ function staleCtx(): ExtensionContext {
 
 afterEach(() => {
   NextActionLine.resetForTests();
+  rmSync(DEBUG_LOG, { force: true });
 });
 
 describe("stale ctx handling", () => {
@@ -90,6 +105,37 @@ describe("stale ctx handling", () => {
 
     NextActionLine.offer(["first option"], "choice?");
     expect(() => NextActionLine.clear()).not.toThrow();
+  });
+
+  test("sendUserMessage failure is reported exactly once per distinct error", () => {
+    const { handlers, pi } = fakePi();
+    nextAction(pi as never);
+    const sessionStart = handlers.get("session_start")?.[0];
+    sessionStart?.({}, freshCtx());
+
+    NextActionLine.offer(["first option"], "choice?");
+    // Two accepts — the same failure must produce exactly one log line.
+    NextActionLine.accept(0);
+    NextActionLine.offer(["first option"], "choice?");
+    NextActionLine.accept(0);
+
+    const entries = readLog().filter((e) => e.where === "sendUserMessage");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.error).toContain("unavailable in test");
+  });
+
+  test("staleness invariants are never reported", () => {
+    // Stale ctx is a pi platform invariant, not a bug — logging it would
+    // be noise. Only unexpected exceptions belong in the debug log.
+    const { handlers, pi } = fakePi();
+    nextAction(pi as never);
+    const sessionStart = handlers.get("session_start")?.[0];
+    sessionStart?.({}, staleCtx());
+
+    NextActionLine.offer(["first option"], "choice?");
+    expect(() => NextActionLine.accept(0)).not.toThrow();
+    const entries = readLog().filter((e) => e.error.includes("stale"));
+    expect(entries).toHaveLength(0);
   });
 
   test("a fresh ctx recovers after staleness", () => {
