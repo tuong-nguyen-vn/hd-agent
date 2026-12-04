@@ -180,8 +180,14 @@ export default function nextAction(pi: ExtensionAPI): void {
     }
   }
 
+  // Match pi's exact stale-ctx signature prefix (runner.js invalidate()):
+  // a substring match on "stale" would also swallow unrelated errors that
+  // merely contain the word.
   function isStaleError(err: unknown): boolean {
-    return err instanceof Error && err.message.includes("stale");
+    return (
+      err instanceof Error &&
+      err.message.startsWith("This extension ctx is stale")
+    );
   }
 
   function contributeCapabilities(ctx: ExtensionContext): void {

@@ -124,6 +124,26 @@ describe("stale ctx handling", () => {
     expect(entries[0]?.error).toContain("unavailable in test");
   });
 
+  test("an error merely containing the word stale is still reported", () => {
+    // Regression for the verifier's finding: classification must match pi's
+    // exact stale-ctx signature, not any message containing the word —
+    // otherwise a real defect mentioning "stale" would be silently dropped.
+    const { handlers, pi } = fakePi();
+    nextAction(pi as never);
+    const sessionStart = handlers.get("session_start")?.[0];
+    const live = freshCtx();
+    (live.ui as { setEditorText: (t: string) => void }).setEditorText = () => {
+      throw new Error("editor shows stale data");
+    };
+    sessionStart?.({}, live);
+
+    NextActionLine.offer(["first option"], "choice?");
+    expect(() => NextActionLine.accept(0)).not.toThrow();
+    const entries = readLog().filter((e) => e.where === "setEditorText");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.error).toContain("stale data");
+  });
+
   test("staleness invariants are never reported", () => {
     // Stale ctx is a pi platform invariant, not a bug — logging it would
     // be noise. Only unexpected exceptions belong in the debug log.

@@ -198,7 +198,36 @@ export default function verify(pi: ExtensionAPI): void {
         hints.length > 0
           ? `\n\n## blast radius hints (mechanical, zero interpretation)\n${hints.join("\n")}`
           : "";
-      const prompt = `${VERIFIER_PROMPT_HEADER}\n${evidenceText}${blastSection}\n\nThe working directory is ${ctx.cwd}. Read files as needed to confirm or refute. End with a one-line overall verdict.`;
+      // The user reads this report in the chat thread — write it in the
+      // language they are actually using, not in the prompt's language.
+      // Detection is deliberately naive: the verifier model is good at
+      // language matching, it only needs the hint and the source text.
+      let lastUserText = "";
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i] as unknown as {
+          type: string;
+          message?: {
+            role: string;
+            content?: unknown;
+          };
+        };
+        if (entry.type === "message" && entry.message?.role === "user") {
+          const content = entry.message.content;
+          if (typeof content === "string") {
+            lastUserText = content;
+          } else if (Array.isArray(content)) {
+            lastUserText = (content as { type: string; text?: string }[])
+              .filter((part) => part.type === "text")
+              .map((part) => part.text ?? "")
+              .join("\n");
+          }
+          break;
+        }
+      }
+      const languageSection = lastUserText
+        ? `\n\nLANGUAGE: The user writes in the language of this message — compose the entire report in that same language, keeping file paths, tool names, and the ✅/⚠️/❌ verdict markers as-is:\n"""\n${lastUserText.slice(0, 500)}\n"""`
+        : "";
+      const prompt = `${VERIFIER_PROMPT_HEADER}\n${evidenceText}${blastSection}\n\nThe working directory is ${ctx.cwd}. Read files as needed to confirm or refute. End with a one-line overall verdict.${languageSection}`;
 
       try {
         const result = await runSubagent(
