@@ -39,7 +39,9 @@ describe("OptionsWidget", () => {
     expect(lines[1]).toContain("2. Handle #56 first");
     expect(lines[2]).toContain("3. Switch topic");
     expect(
-      lines.every((line) => line.includes("[Use]") || line.includes("tap Use"))
+      lines.every(
+        (line) => line.includes("[Choose]") || line.includes("tap Choose")
+      )
     ).toBe(true);
   });
 
@@ -59,7 +61,7 @@ describe("OptionsWidget", () => {
     expect(sent).toEqual([]);
   });
 
-  test("tapping [Use] submits that option's full text index", () => {
+  test("tapping [Choose] submits that option's full text index", () => {
     const sent: number[] = [];
     const widget = new OptionsWidget(
       ["first", "Handle #56 before the other PRs", "third"],
@@ -85,7 +87,7 @@ describe("OptionsWidget", () => {
       (index) => (sent = index)
     );
     const lines = widget.render(24);
-    expect(lines[0]).toContain("[Use]");
+    expect(lines[0]).toContain("[Choose]");
     expect(widget.handleMouse(mouse(18, 0))).toEqual({ handled: true });
     expect(sent).toBe(0);
     expect(widget.handleMouse(mouse(0, 2))).toBeUndefined();

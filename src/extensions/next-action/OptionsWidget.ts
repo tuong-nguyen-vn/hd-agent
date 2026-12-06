@@ -34,7 +34,7 @@ export class OptionsWidget implements Component {
       const selected = index === highlight;
       const marker = selected ? "›" : " ";
       const label = `${marker} ${index + 1}. ${option}`;
-      const button = "  [Use]";
+      const button = "  [Choose]";
       const buttonWidth = visibleWidth(button);
       const labelWidth = Math.max(1, width - buttonWidth);
       const visibleLabel = truncateToWidth(label, labelWidth, "…");
@@ -50,7 +50,9 @@ export class OptionsWidget implements Component {
         this.theme.fg("accent", button)
       );
     });
-    lines.push(this.theme.fg("dim", "  (tap Use · Tab/Shift+Tab then Enter)"));
+    lines.push(
+      this.theme.fg("dim", "  (tap Choose · Tab/Shift+Tab then Enter)")
+    );
     this.cachedLines = lines;
     return this.cachedLines;
   }
