@@ -116,7 +116,12 @@ When revisiting, bring data and answer in order:
   pi-core territory, or not worth building. Future UX work should be
   friction-driven from real usage, not brainstormed.
 
-## Measurement checkpoint — end of week 2026-12-12 (user directive 2026-12-04)
+## Measurement checkpoint — end of day 2026-12-04, ~17:00-19:00 ICT (user directive, revised same day)
+
+Originally set for end of week 2026-12-12; the user moved it up because the
+first real dedup hit already appeared within hours of deployment, so an early
+signal read is worthwhile. The week-long window remains valid as a second,
+confirming pass — this checkpoint is the first read, not the final verdict.
 
 Do NOT measure before this date. A first measurement attempt on 2026-12-04
 was methodologically invalid and its numbers must be discarded:
