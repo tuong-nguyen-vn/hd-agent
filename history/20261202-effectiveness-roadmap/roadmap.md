@@ -96,7 +96,33 @@ When revisiting, bring data and answer in order:
 
 1. `/cost` exploration share in recent deep sessions vs the 30% baseline —
    did offload guidance (#45) move behavior? Decides A2 enforcement need.
-2. Output token share — did output discipline (#47) compress chat text?
+2. Output token share — **ANSWERED 2026-12-04, item closed.** Measured over
+   all 50,335 assistant messages in the journal (~6,867M tokens, $3,390):
+
+   | Source | Share |
+   | --- | --- |
+   | Input (fresh) | $1,890 — 55.8% of cost |
+   | Input (cached) | $1,258 — 37.1% of cost |
+   | Output | $242 — 7.1% of cost |
+
+   Output tokens are 0.32% of all tokens (22.05M of 6,867M). Within output,
+   chat text is only 11.3% (thinking 17.6%, tool call args 71.1%). So chat
+   text is roughly **0.8% of total cost** — halving it buys 0.4%.
+
+   Conclusion: do NOT add another brevity rule. #47 already shipped the
+   relevant rule (blocks.ts "Lead with the answer or action... Skip filler"),
+   and the remaining upside is negligible against the quality cost.
+
+   What actually fills the context, by chars of everything that ever enters
+   it (168.31M total): tool results **61.8%**, tool call args 26.7%,
+   thinking 6.6%, assistant chat text 4.2%, user text 0.7%. The real levers
+   are therefore tool-result clearing (the 61.8% bulk) and fewer turns —
+   both already on the roadmap. Dedup (#60) and bounded reads (#58) target
+   the same mass from the repetition and size angles.
+
+   Caveat: ratios use current hdwebsoft-proxy pricing. A provider where
+   output is relatively pricier could shift the numbers, but not enough to
+   make 11.3% of 7.1% worth optimizing.
 3. Guidance behavior evidence: diff-review firing on completions, ask-test
    question quality, calibrated voice without hedge-mongering.
 4. If prompt structure optimization comes back on the table: lever 1 is
