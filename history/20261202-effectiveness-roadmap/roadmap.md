@@ -187,3 +187,38 @@ New items added to the checkpoint by 2026-12-04 work:
 5. Staleness/error-reporting instrumentation (#62): if
    `~/.pi/next-action-errors.jsonl` has entries, they are real defects —
    investigate, do not ignore.
+
+## Read-dedup checkpoint — first pass 2026-12-10 (early, user-requested)
+
+First read of the measurement window. Sample is still small (4 sessions in
+stats), so this is a signal read, not a verdict. Confirming pass scheduled
+for end of week ~2026-12-12/14 as originally planned.
+
+Stats accumulated since deployment:
+
+    Dec 4:   8 reads, 1 hit,  2253 bytes saved
+    Dec 7:  27 reads, 1 hit,  5680 bytes saved
+    Dec 7:   1 read,  0 hits
+    Dec 9:   7 reads, 0 hits
+    total:  43 reads, 2 hits (4.7%), ~7.9KB saved
+
+Findings:
+
+1. Zero entries in ~/.pi/read-dedup-errors.jsonl and
+   ~/.pi/next-action-errors.jsonl — the fail-open path has never fired and
+   the staleness reporting has nothing to report. Healthy.
+2. Two organic (non-stress-test) stub receptions found in journals, both
+   handled correctly: one legitimate escape-hatch use (re-read narrow range
+   before an edit that needs exact lines), and one IDEAL case — the model
+   went straight to `edit` using the content already in context without
+   re-reading anything, which is exactly the behavior the feature was built
+   to enable. Zero abuse-pattern samples (no pointless re-reads when only
+   answering a question was needed).
+3. Hit rate 4.7% vs the 10.3% journal baseline — below expectation but far
+   too few samples to conclude anything. Decision rule for the confirming
+   pass: hit rate still under ~5% on a meaningfully larger sample means
+   dead weight and the feature should be removed; approaching 10% confirms
+   the value.
+
+Verdict of this pass: keep observing. No negative signal anywhere; positive
+value not yet statistically confirmed.
