@@ -12,6 +12,7 @@ import { subagentSchema, type SubagentInput } from "./schema";
 import {
   prewarmSubagentLoader,
   runSubagent,
+  type AppendUsageFn,
   type SubagentDetails,
 } from "./subagent";
 import { markSessionActive, notifyBackgroundCompletion } from "./notifications";
@@ -121,12 +122,25 @@ export default function (pi: ExtensionAPI): void {
         onUpdate,
         undefined,
         pi.getActiveTools(),
-        input.agent
+        input.agent,
+        undefined,
+        appendUsageOf(pi)
       );
     },
     renderCall,
     renderResult,
   });
+}
+
+// pi.appendUsage exists only on pi >= 1.8.0; our peer range allows older
+// hosts, so degrade to no attribution rather than breaking the tool there.
+function appendUsageOf(pi: ExtensionAPI): AppendUsageFn | undefined {
+  const candidate = (pi as unknown as Record<string, unknown>)["appendUsage"];
+  return typeof candidate === "function"
+    ? ((candidate as (record: Parameters<AppendUsageFn>[0]) => void).bind(
+        pi
+      ) as AppendUsageFn)
+    : undefined;
 }
 
 // The background path owns its AbortController: the caller's tool signal
@@ -162,7 +176,9 @@ function startBackgroundSubagent(
       undefined,
       undefined,
       pi.getActiveTools(),
-      args.agentName
+      args.agentName,
+      undefined,
+      appendUsageOf(pi)
     )
     .then(
       (result) => {
@@ -213,6 +229,7 @@ function startBackgroundSubagent(
         cacheRead: 0,
         cacheWrite: 0,
         cost: 0,
+        costBreakdown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         turns: 0,
         contextTokens: undefined,
       },

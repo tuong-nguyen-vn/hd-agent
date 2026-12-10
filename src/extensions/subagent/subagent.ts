@@ -112,6 +112,12 @@ export type SubagentUsage = {
   readonly cacheRead: number;
   readonly cacheWrite: number;
   readonly cost: number;
+  readonly costBreakdown: {
+    readonly input: number;
+    readonly output: number;
+    readonly cacheRead: number;
+    readonly cacheWrite: number;
+  };
   readonly turns: number;
   readonly contextTokens: number | undefined;
 };
@@ -360,6 +366,27 @@ function promptFor(prompt: string, agent: AgentConfig | undefined): string {
   return agent ? `Task: ${prompt}` : prompt;
 }
 
+export type AppendUsageFn = (record: {
+  readonly kind: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly usage: {
+    readonly input: number;
+    readonly output: number;
+    readonly cacheRead: number;
+    readonly cacheWrite: number;
+    readonly totalTokens: number;
+    readonly cost: {
+      readonly input: number;
+      readonly output: number;
+      readonly cacheRead: number;
+      readonly cacheWrite: number;
+      readonly total: number;
+    };
+  };
+  readonly note?: string;
+}) => void;
+
 export async function runSubagent(
   prompt: string,
   parentCtx: ExtensionContext,
@@ -370,7 +397,11 @@ export async function runSubagent(
   agentName?: string,
   // Omit to derive the timeout from each candidate model; an explicit value
   // applies to every candidate.
-  stallTimeoutMs?: number
+  stallTimeoutMs?: number,
+  // pi.appendUsage handler when the host pi is 1.8.0+. Subagent turns are
+  // billed in the child's own session, invisible to the parent's totals —
+  // this records them so the footer and /cost count the real spend.
+  appendUsage?: AppendUsageFn
 ): Promise<AgentToolResult<SubagentDetails>> {
   // Hard block against subagent recursion
   if (inSubagent.getStore()) {
@@ -379,88 +410,168 @@ export async function runSubagent(
 
   const parent = snapshotParent(parentCtx);
 
+  // Usage accrues across ALL attempts, not just the one whose result
+  // returns: retries and fallbacks burn real tokens whose cost would
+  // otherwise vanish from every accounting surface. Aggregated per model
+  // because pi keys usage records by provider/model.
+  const usageByModel = new Map<string, MutableUsage>();
+  const accrue = (
+    provider: string | undefined,
+    modelId: string | undefined,
+    usage: SubagentUsage
+  ): void => {
+    if (usage.turns === 0) {
+      return;
+    }
+    const key = `${provider ?? "unknown"}/${modelId ?? "unknown"}`;
+    let entry = usageByModel.get(key);
+    if (!entry) {
+      entry = emptyUsage();
+      usageByModel.set(key, entry);
+    }
+    entry.input += usage.input;
+    entry.output += usage.output;
+    entry.cacheRead += usage.cacheRead;
+    entry.cacheWrite += usage.cacheWrite;
+    entry.cost += usage.cost;
+    entry.costInput += usage.costBreakdown.input;
+    entry.costOutput += usage.costBreakdown.output;
+    entry.costCacheRead += usage.costBreakdown.cacheRead;
+    entry.costCacheWrite += usage.costBreakdown.cacheWrite;
+    entry.turns += usage.turns;
+  };
+  const flushUsage = (): void => {
+    if (!appendUsage) {
+      return;
+    }
+    for (const [key, u] of usageByModel) {
+      const slash = key.indexOf("/");
+      const provider = key.slice(0, slash);
+      const modelId = key.slice(slash + 1);
+      if (provider === "unknown" || modelId === "unknown") {
+        continue;
+      }
+      try {
+        appendUsage({
+          kind: "subagent",
+          provider,
+          model: modelId,
+          usage: {
+            input: u.input,
+            output: u.output,
+            cacheRead: u.cacheRead,
+            cacheWrite: u.cacheWrite,
+            totalTokens: u.input + u.output + u.cacheRead + u.cacheWrite,
+            cost: {
+              input: u.costInput,
+              output: u.costOutput,
+              cacheRead: u.costCacheRead,
+              cacheWrite: u.costCacheWrite,
+              total: u.cost,
+            },
+          },
+          note: agentName ? `subagent:${agentName}` : "subagent",
+        });
+      } catch {
+        // Cost attribution must never break the subagent path.
+      }
+    }
+    usageByModel.clear();
+  };
+
   return inSubagent.run(true, async () => {
-    const agent = agentName
-      ? resolveAgent(agentName, await discoverAgents(parent.cwd))
-      : undefined;
-    const candidates = resolveSubagentModelCandidates(parent, agent);
-    const models = candidates.length > 0 ? candidates : [undefined];
+    try {
+      const agent = agentName
+        ? resolveAgent(agentName, await discoverAgents(parent.cwd))
+        : undefined;
+      const candidates = resolveSubagentModelCandidates(parent, agent);
+      const models = candidates.length > 0 ? candidates : [undefined];
 
-    let partialContext = "";
+      let partialContext = "";
 
-    for (let i = 0; i < models.length; i++) {
-      const model = models[i];
-      const effectivePrompt = partialContext
-        ? `${prompt}\n\nA previous model attempt failed after making some progress. Here is its partial output — build on it rather than starting from scratch:\n${partialContext}`
-        : prompt;
+      for (let i = 0; i < models.length; i++) {
+        const model = models[i];
+        const effectivePrompt = partialContext
+          ? `${prompt}\n\nA previous model attempt failed after making some progress. Here is its partial output — build on it rather than starting from scratch:\n${partialContext}`
+          : prompt;
 
-      // Retry the same model candidate up to MAX_SAME_MODEL_RETRIES times
-      // before falling back to the next candidate. Only retry transient
-      // failures that occurred before any progress (no tool calls, no
-      // turns completed) — these are typically provider-side hiccups
-      // (empty_stream, connection resets, brief stalls) that resolve on
-      // a quick retry. Once the subagent has made any progress, the
-      // failure is considered non-transient and we don't retry the same
-      // model — but we do fall back to the next candidate below.
-      let attempt: SubagentAttemptResult | undefined;
-      for (let r = 0; r <= MAX_SAME_MODEL_RETRIES; r++) {
-        attempt = await runSubagentAttempt(
-          effectivePrompt,
-          parent,
-          agent,
-          model,
-          signal,
-          onUpdate,
-          createSession,
-          activeToolNames,
-          stallTimeoutMs ?? stallTimeoutForModel(model)
-        );
+        // Retry the same model candidate up to MAX_SAME_MODEL_RETRIES times
+        // before falling back to the next candidate. Only retry transient
+        // failures that occurred before any progress (no tool calls, no
+        // turns completed) — these are typically provider-side hiccups
+        // (empty_stream, connection resets, brief stalls) that resolve on
+        // a quick retry. Once the subagent has made any progress, the
+        // failure is considered non-transient and we don't retry the same
+        // model — but we do fall back to the next candidate below.
+        let attempt: SubagentAttemptResult | undefined;
+        for (let r = 0; r <= MAX_SAME_MODEL_RETRIES; r++) {
+          attempt = await runSubagentAttempt(
+            effectivePrompt,
+            parent,
+            agent,
+            model,
+            signal,
+            onUpdate,
+            createSession,
+            activeToolNames,
+            stallTimeoutMs ?? stallTimeoutForModel(model)
+          );
+          accrue(
+            model?.provider ?? parent.model?.provider,
+            model?.id ?? parent.model?.id,
+            attempt.snapshot.usage
+          );
 
-        const failedBeforeAnyProgress =
-          attempt.snapshot.toolCalls.length === 0 &&
-          attempt.snapshot.usage.turns === 0 &&
-          (attempt.thrown !== undefined ||
-            attempt.snapshot.stopReason === "error" ||
-            attempt.stalled);
-        const hasMoreRetries = r < MAX_SAME_MODEL_RETRIES;
-        const quotaExhausted = isQuotaError(
-          attempt.thrown,
-          attempt.snapshot.errorMessage
-        );
+          const failedBeforeAnyProgress =
+            attempt.snapshot.toolCalls.length === 0 &&
+            attempt.snapshot.usage.turns === 0 &&
+            (attempt.thrown !== undefined ||
+              attempt.snapshot.stopReason === "error" ||
+              attempt.stalled);
+          const hasMoreRetries = r < MAX_SAME_MODEL_RETRIES;
+          const quotaExhausted = isQuotaError(
+            attempt.thrown,
+            attempt.snapshot.errorMessage
+          );
 
-        if (
-          !failedBeforeAnyProgress ||
-          !hasMoreRetries ||
-          signal?.aborted ||
-          quotaExhausted
-        ) {
-          break;
+          if (
+            !failedBeforeAnyProgress ||
+            !hasMoreRetries ||
+            signal?.aborted ||
+            quotaExhausted
+          ) {
+            break;
+          }
+        }
+
+        const finalAttempt = attempt!;
+        // Fall back to the next candidate on any failure, even after the
+        // current model already made progress (tool calls, turns). The
+        // partial output is passed as context so the next candidate can
+        // build on it rather than restarting from scratch.
+        const failed =
+          finalAttempt.thrown !== undefined ||
+          finalAttempt.snapshot.stopReason === "error" ||
+          finalAttempt.stalled;
+        const hasMoreCandidates = i < models.length - 1;
+
+        if (!failed || !hasMoreCandidates || signal?.aborted) {
+          return finalizeAttempt(finalAttempt);
+        }
+
+        if (finalAttempt.snapshot.finalOutput) {
+          partialContext = finalAttempt.snapshot.finalOutput;
         }
       }
 
-      const finalAttempt = attempt!;
-      // Fall back to the next candidate on any failure, even after the
-      // current model already made progress (tool calls, turns). The
-      // partial output is passed as context so the next candidate can
-      // build on it rather than restarting from scratch.
-      const failed =
-        finalAttempt.thrown !== undefined ||
-        finalAttempt.snapshot.stopReason === "error" ||
-        finalAttempt.stalled;
-      const hasMoreCandidates = i < models.length - 1;
-
-      if (!failed || !hasMoreCandidates || signal?.aborted) {
-        return finalizeAttempt(finalAttempt);
-      }
-
-      if (finalAttempt.snapshot.finalOutput) {
-        partialContext = finalAttempt.snapshot.finalOutput;
-      }
+      // Unreachable: models always has at least one entry and the loop returns
+      // on its last iteration.
+      throw new Error("subagent: no model candidates to try");
+    } finally {
+      // Failed and even thrown attempts are billed usage — they burn real
+      // tokens upstream. Recording must not depend on success.
+      flushUsage();
     }
-
-    // Unreachable: models always has at least one entry and the loop returns
-    // on its last iteration.
-    throw new Error("subagent: no model candidates to try");
   });
 }
 
@@ -767,6 +878,10 @@ type MutableUsage = {
   cacheRead: number;
   cacheWrite: number;
   cost: number;
+  costInput: number;
+  costOutput: number;
+  costCacheRead: number;
+  costCacheWrite: number;
   turns: number;
   contextTokens: number | undefined;
 };
@@ -859,13 +974,27 @@ function emptyUsage(): MutableUsage {
     cacheRead: 0,
     cacheWrite: 0,
     cost: 0,
+    costInput: 0,
+    costOutput: 0,
+    costCacheRead: 0,
+    costCacheWrite: 0,
     turns: 0,
     contextTokens: undefined,
   };
 }
 
 function freezeUsage(usage: MutableUsage): SubagentUsage {
-  return { ...usage };
+  const { costInput, costOutput, costCacheRead, costCacheWrite, ...rest } =
+    usage;
+  return {
+    ...rest,
+    costBreakdown: {
+      input: costInput,
+      output: costOutput,
+      cacheRead: costCacheRead,
+      cacheWrite: costCacheWrite,
+    },
+  };
 }
 
 function addUsage(target: MutableUsage, usage: Usage): void {
@@ -874,6 +1003,13 @@ function addUsage(target: MutableUsage, usage: Usage): void {
   target.cacheRead += usage.cacheRead;
   target.cacheWrite += usage.cacheWrite;
   target.cost += usage.cost.total;
+  // Providers that only report a billed total leave the breakdown
+  // undefined — treat missing categories as zero rather than poisoning the
+  // accumulator with NaN.
+  target.costInput += usage.cost.input ?? 0;
+  target.costOutput += usage.cost.output ?? 0;
+  target.costCacheRead += usage.cost.cacheRead ?? 0;
+  target.costCacheWrite += usage.cost.cacheWrite ?? 0;
   target.contextTokens = usage.totalTokens || target.contextTokens;
 }
 

@@ -312,6 +312,7 @@ describe("SubagentEventCapture", () => {
       cacheRead: 3,
       cacheWrite: 0,
       cost: 0.03,
+      costBreakdown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       turns: 2,
       contextTokens: undefined,
     });
@@ -899,5 +900,138 @@ describe("runSubagent with a named agent", () => {
     // The second model should have received the partial output as context
     expect(secondPrompt).toContain("partial analysis");
     expect(sessions.length).toBe(0);
+  });
+});
+describe("appendUsage cost attribution", () => {
+  function usageMessage(total: number) {
+    return {
+      type: "message_end",
+      message: assistant(["done"], {
+        usage: {
+          input: 100,
+          output: 10,
+          cacheRead: 50,
+          cacheWrite: 5,
+          totalTokens: 165,
+          cost: {
+            input: total * 0.5,
+            output: total * 0.3,
+            cacheRead: total * 0.15,
+            cacheWrite: total * 0.05,
+            total,
+          },
+        },
+      }),
+    };
+  }
+
+  test("successful runs record aggregated usage with the real cost breakdown", async () => {
+    const fake = new FakeSession(async (session) => {
+      session.emit(usageMessage(0.04));
+      session.emit({ type: "message_end", message: assistant(["done"]) });
+    });
+    const records: {
+      kind: string;
+      provider: string;
+      model: string;
+      usage: unknown;
+      note?: string;
+    }[] = [];
+
+    await runSubagent(
+      "task",
+      { cwd: "/work", model: { provider: "acme", id: "acme-1" } } as never,
+      undefined,
+      undefined,
+      async () => fake,
+      undefined,
+      undefined,
+      undefined,
+      (record) => records.push(record)
+    );
+
+    expect(records).toHaveLength(1);
+    const rec = records[0]!;
+    expect(rec.kind).toBe("subagent");
+    expect(rec.provider).toBe("acme");
+    expect(rec.model).toBe("acme-1");
+    const u = rec.usage as {
+      input: number;
+      cost: {
+        input: number;
+        output: number;
+        cacheRead: number;
+        cacheWrite: number;
+        total: number;
+      };
+    };
+    // First message_end is the real billable turn; the second carries the
+    // default zero usage, so totals reflect one turn.
+    expect(u.input).toBe(100);
+    expect(u.cost.total).toBeCloseTo(0.04);
+    expect(u.cost.input).toBeCloseTo(0.02);
+    expect(u.cost.cacheWrite).toBeCloseTo(0.002);
+  });
+
+  test("usage from a failed attempt is still recorded", async () => {
+    const fake = new FakeSession(async (session) => {
+      session.emit(usageMessage(0.03));
+      throw new Error("boom");
+    });
+    const records: unknown[] = [];
+
+    await expect(
+      runSubagent(
+        "task",
+        { cwd: "/work", model: { provider: "acme", id: "acme-1" } } as never,
+        undefined,
+        undefined,
+        async () => fake,
+        undefined,
+        undefined,
+        undefined,
+        (record) => records.push(record)
+      )
+    ).rejects.toThrow("Subagent failed");
+
+    // Tokens burned before the failure are real spend — they must not
+    // vanish from the parent's accounting just because the run failed.
+    expect(records.length).toBeGreaterThan(0);
+  });
+
+  test("no appendUsage handler on older pi means no crash and no recording", async () => {
+    const fake = new FakeSession(async (session) => {
+      session.emit(usageMessage(0.01));
+    });
+
+    const result = await runSubagent(
+      "task",
+      { cwd: "/work", model: { provider: "acme", id: "acme-1" } } as never,
+      undefined,
+      undefined,
+      async () => fake
+    );
+    expect(result.content.length).toBeGreaterThan(0);
+  });
+
+  test("a throwing appendUsage handler does not break the subagent", async () => {
+    const fake = new FakeSession(async (session) => {
+      session.emit(usageMessage(0.01));
+    });
+
+    const result = await runSubagent(
+      "task",
+      { cwd: "/work", model: { provider: "acme", id: "acme-1" } } as never,
+      undefined,
+      undefined,
+      async () => fake,
+      undefined,
+      undefined,
+      undefined,
+      () => {
+        throw new Error("host appendUsage exploded");
+      }
+    );
+    expect(result.content.length).toBeGreaterThan(0);
   });
 });
