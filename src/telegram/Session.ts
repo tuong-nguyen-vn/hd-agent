@@ -388,7 +388,15 @@ export class Session {
     wrapped: string | undefined
   ): Promise<{ readonly agent: AgentSession; readonly cwd: string }> {
     const cwd = this.currentSettings.cwd ?? this.deps.config.cwd;
-    const sessionManager = SessionManager.open(sessionPath, undefined, cwd);
+    // pi 1.8.0: open() without sessionDir derives new sessions (/new, /fork)
+    // into the default dir of the cwd instead of the opened file's folder.
+    // Telegram sessions must stay in their own folder regardless of whether
+    // derivation is ever used here, so pass the folder explicitly.
+    const sessionManager = SessionManager.open(
+      sessionPath,
+      dirname(sessionPath),
+      cwd
+    );
     const settingsManager = this.deps.settingsManagerFor(cwd);
     const promptRef = { wrapped };
     const loader = new DefaultResourceLoader({
