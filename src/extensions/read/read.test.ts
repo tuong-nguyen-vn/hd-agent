@@ -22,13 +22,59 @@ afterAll(async () => {
 });
 
 describe("readFile", () => {
-  test("emits inclusive LINE:CONTENT ranges", async () => {
+  test("numbers line 1 and every tenth line, leaving the rest plain", async () => {
+    const root = await tempRoot();
+    const path = join(root, "notes.txt");
+    await writeFile(
+      path,
+      Array.from({ length: 22 }, (_, index) => `line-${index + 1}`).join("\n"),
+      "utf8"
+    );
+
+    const outcome = await readFile(path, buildReadRange(undefined, undefined));
+    const bodyLines = outcome.body.split("\n");
+
+    expect(bodyLines.slice(0, 3)).toEqual(["1:line-1", "line-2", "line-3"]);
+    expect(bodyLines[8]).toBe("line-9");
+    expect(bodyLines[9]).toBe("10:line-10");
+    expect(bodyLines[10]).toBe("line-11");
+    expect(bodyLines[18]).toBe("line-19");
+    expect(bodyLines[19]).toBe("20:line-20");
+    expect(bodyLines[21]).toBe("line-22");
+  });
+
+  test("numbers only divisible-by-ten anchors on a mid-file ranged read", async () => {
+    const root = await tempRoot();
+    const path = join(root, "notes.txt");
+    await writeFile(
+      path,
+      Array.from({ length: 32 }, (_, index) => `line-${index + 1}`).join("\n"),
+      "utf8"
+    );
+
+    const outcome = await readFile(path, buildReadRange(25, 31));
+    expect(outcome.body).toBe(
+      [
+        "line-25",
+        "line-26",
+        "line-27",
+        "line-28",
+        "line-29",
+        "30:line-30",
+        "line-31",
+      ].join("\n")
+    );
+    expect(outcome.visibleStart).toBe(25);
+    expect(outcome.visibleEnd).toBe(31);
+  });
+
+  test("emits inclusive ranges and leaves non-anchor lines plain", async () => {
     const root = await tempRoot();
     const path = join(root, "notes.txt");
     await writeFile(path, "alpha\nbeta\ngamma", "utf8");
 
     const outcome = await readFile(path, buildReadRange(2, 2));
-    expect(outcome.body).toBe("2:beta");
+    expect(outcome.body).toBe("beta");
     expect(outcome.totalLines).toBe(3);
     expect(outcome.visibleStart).toBe(2);
     expect(outcome.visibleEnd).toBe(2);
@@ -43,7 +89,7 @@ describe("readFile", () => {
     await writeFile(path, "alpha\nbeta\ngamma\n", "utf8");
 
     const outcome = await readFile(path, buildReadRange(undefined, undefined));
-    expect(outcome.body).toBe(["1:alpha", "2:beta", "3:gamma"].join("\n"));
+    expect(outcome.body).toBe(["1:alpha", "beta", "gamma"].join("\n"));
     expect(outcome.totalLines).toBe(3);
     expect(outcome.truncatedByEnd).toBe(false);
   });
@@ -54,7 +100,7 @@ describe("readFile", () => {
     await writeFile(path, "alpha\nbeta\ngamma", "utf8");
 
     const outcome = await readFile(path, buildReadRange(undefined, 999));
-    expect(outcome.body).toBe(["1:alpha", "2:beta", "3:gamma"].join("\n"));
+    expect(outcome.body).toBe(["1:alpha", "beta", "gamma"].join("\n"));
     expect(outcome.totalLines).toBe(3);
     expect(outcome.visibleEnd).toBe(3);
     expect(outcome.truncatedByEnd).toBe(false);
@@ -66,7 +112,7 @@ describe("readFile", () => {
     await writeFile(path, "\uFEFFalpha\nbeta", "utf8");
 
     const outcome = await readFile(path, buildReadRange(undefined, undefined));
-    expect(outcome.body).toBe("1:alpha\n2:beta");
+    expect(outcome.body).toBe("1:alpha\nbeta");
     expect(outcome.hadBom).toBe(true);
   });
 

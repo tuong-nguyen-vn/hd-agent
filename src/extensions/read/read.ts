@@ -149,7 +149,7 @@ function renderVisibleLines(
 
   for (let lineNumber = start; lineNumber <= end; lineNumber += 1) {
     const line = OutputBudget.truncateLine(lines[lineNumber - 1] ?? "");
-    const text = `${lineNumber}:${line}`;
+    const text = isNumberedAnchor(lineNumber) ? `${lineNumber}:${line}` : line;
     const separatorBytes = visible.length === 0 ? 0 : 1;
     const lineBytes = Buffer.byteLength(text, "utf8");
 
@@ -172,6 +172,13 @@ function renderVisibleLines(
   }
 
   return { visible, firstLineTooBig: undefined };
+}
+
+// Anchors at line 1 and every tenth line let the model locate content
+// without paying a prefix on every single line (~1.6% of cache-read tokens
+// measured by Cursor).
+function isNumberedAnchor(lineNumber: number): boolean {
+  return lineNumber === 1 || lineNumber % 10 === 0;
 }
 
 function formatBytes(bytes: number): string {
