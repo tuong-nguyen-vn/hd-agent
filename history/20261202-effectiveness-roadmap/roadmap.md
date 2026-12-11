@@ -222,3 +222,61 @@ Findings:
 
 Verdict of this pass: keep observing. No negative signal anywhere; positive
 value not yet statistically confirmed.
+
+## Agent-market scan 2026-12-11 — ideas to decide at checkpoint pass 2
+
+Sources: Cursor engineering blog "Improved token efficiency" (Sep 2026),
+Devin Session Insights docs, Devin agent analytics. Decisions due together
+with the read-dedup checkpoint pass 2 (end of week ~Dec 12-14).
+
+### Candidates
+
+1. **Line numbers every 10th line instead of every line (read tool).**
+   Cursor measured a 1.6% cache-read token reduction with zero quality
+   loss; models still cite correctly by interpolation. hd-agent currently
+   numbers every line (LINE:CONTENT). Small, cheap, measurable win.
+   Effort: S.
+
+2. **Phantom-user-message pattern for variable context.** Cursor places
+   volatile per-request context (skills, subagents, environment info) in a
+   phantom user message AFTER the cache boundary instead of the system
+   prompt — cold cache misses dropped 20%. This is a concrete architectural
+   answer to our datetime/prefix-cache problem (the direction the
+   environment-block reorder failed to move). Open question: does pi's
+   extension surface allow restructuring context this way, or does it need
+   upstream support? Effort: M-L. Needs a design discussion before any
+   commitment.
+
+3. **Session size chip XS/S/M/L/XL.** Devin classifies sessions by
+   consumption and flags L/XL as unhealthy (task too broad or agent lost) —
+   an early-warning signal raw token counts do not give. We have journal
+   data to calibrate the thresholds honestly instead of copying Devin's
+   arbitrary ones. Effort: M. Prototype-worthy if it survives review.
+
+4. **Re-measure offload guidance (#45) against Cursor's counter-evidence.**
+   Cursor REMOVED instructions encouraging subagent use because newer
+   models delegate natively and the extra prompting caused over-use. Our
+   46%-of-deep-sessions measurement may actually indicate over-use, not
+   healthy adoption. Add to the pass-2 checklist: examine whether subagent
+   spawns were appropriate for the task, not just present. Effort: XS
+   (measurement only).
+
+5. **Rule-count reduction (lever 1) gets stronger support.** Cursor trimmed
+   66% of their system prompt with no quality loss, echoing our lever 1.
+   Their caveat reinforces our method: optimize against real-traffic
+   distributions, not hard synthetic cases — journal analysis over evals.
+
+### Rejected at scan time
+
+- Per-turn token breakdown cards (Devin style): pi's /session plus our
+  appendUsage attribution already cover the need; per-turn granularity is
+  rarely actionable. Devin themselves deliberately show no dollar cost per
+  turn — cost-per-turn creates anxiety without actionability.
+- Dynamic tool loading: already ahead — pi's codemode/deferred exposure
+  shipped before Cursor's writeup, and 1.9.1 improves it further.
+
+### Strategic validation
+
+Cursor's note that evals "represent hard problems and don't reflect the
+true distribution of user requests" independently confirms the
+measure-driven journal-analysis method this roadmap runs on.
