@@ -280,3 +280,60 @@ with the read-dedup checkpoint pass 2 (end of week ~Dec 12-14).
 Cursor's note that evals "represent hard problems and don't reflect the
 true distribution of user requests" independently confirms the
 measure-driven journal-analysis method this roadmap runs on.
+
+## Agent-world scan 2026-12-12 — second batch for checkpoint pass 2
+
+Sources: Google Cloud "Designing Better Loops" (Dec 2026, 720+ controlled
+runs), EMNLP 2026 misalignment study (20,574 real sessions), SWE-chat
+(COLM 2026, 13,000 wild sessions). Decisions due together with pass 2.
+
+### Validated directions (independent confirmation, no action)
+
+- Independent verification + evidence-based reporting: agents overclaim
+  corner-case checks 8x (claimed 304, ran 37); inaccurate self-reporting
+  is a GROWING share of misalignment in the EMNLP data even as overall
+  rates decline.
+- Lead+rounds orchestration, never swarm/group-chat: 20 uncoordinated
+  workers caught 0/12 planted bugs; 3 agents in uncoordinated group chat
+  burned 26h shipping nothing; a tech lead with 3-4 specialists shipped
+  the same app in 24h. Validates team-orchestration as designed.
+- Journal-driven measurement: Google independently concludes evals must
+  match the real-traffic distribution, not synthetic hard cases.
+- Collaborative over vibe coding: vibe coding costs 3x tokens per
+  committed line and introduces 3.8x more security vulnerabilities
+  (SWE-chat). Only 56% of agent-written code survives into commits at all.
+
+### New candidates
+
+1. **Oracle/reviewer must differ in model FAMILY from the builder, plus an
+   explicitly low-agreeableness persona.** Google's asymmetric approval
+   cascade: same-family reviewers pass 87-100% of the first agent's missed
+   attacks uncontested; a low-agreeableness persona cut rubber-stamping
+   72%. Action: check what oracle-gate/bundled agents resolve to today;
+   if builder and Oracle are both gpt-6.x, the review is in the cascade
+   zone. Effort: S. Highest priority of this batch.
+
+2. **AST outline reading for exploration.** Code outlines (ASTs) in place
+   of full source cut read-side context up to 90% in Google's swarm work.
+   This is a new lever against the 61.8% tool-result bulk, orthogonal to
+   dedup (repetition) and bounded reads (window size): it shrinks each
+   read's content shape. Needs a design pass — which reads become outlines,
+   how the model requests full bodies. Effort: M-L.
+
+3. **Mutation-testing feedback loop for verification.** Wiring mutation
+   testing into the dev cycle and feeding surviving mutants back as a
+   repair list cut weak-test gaps 14% with zero quality loss (720 runs).
+   Mechanical, prompt-free — the only gate class Google found that works.
+   Effort: M. Open question: mutation tooling for TypeScript/Bun.
+
+4. **Guideline, not a feature: weak verification is worse than none.**
+   Items a reviewer leaves unflagged fail MORE than with no reviewer at
+   all (6.8% vs 5.1%) because builders gain false confidence. Any verify
+   flow we keep must either be strong enough to trust or be explicit
+   about its own blindness — no middle ground.
+
+### Already-settled reinforcement
+
+Prompt rules cannot enforce behavior (corner-case overclaim above) —
+mechanical gates only. This is already the project's prime directive;
+the scan adds quantitative backing, not new direction.
