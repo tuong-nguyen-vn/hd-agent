@@ -50,7 +50,18 @@ export function watchGitDir(cwd: string, onChange: () => void): () => void {
   };
   let watcher: FSWatcher | null = null;
   try {
-    watcher = watch(join(cwd, ".git"), { persistent: false }, fire);
+    watcher = watch(
+      join(cwd, ".git"),
+      { persistent: false },
+      (_event, filename) => {
+        // Any `git status` (other sessions, IDEs, shell prompts) briefly takes
+        // index.lock. Real updates also touch the file the lock guards.
+        if (filename?.endsWith(".lock")) {
+          return;
+        }
+        fire();
+      }
+    );
     watcher.on("error", () => {});
   } catch {
     // not a git repo, .git missing, or .git is a worktree gitfile — skip
@@ -70,11 +81,16 @@ export function watchGitDir(cwd: string, onChange: () => void): () => void {
 
 export async function fetchGitStatus(cwd: string): Promise<GitState> {
   try {
-    const proc = Bun.spawn(["git", "status", "--porcelain=v2", "--branch"], {
-      cwd,
-      stdout: "pipe",
-      stderr: "ignore",
-    });
+    // Without --no-optional-locks, status creates .git/index.lock, which wakes
+    // watchGitDir in every session on this repo and loops forever.
+    const proc = Bun.spawn(
+      ["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch"],
+      {
+        cwd,
+        stdout: "pipe",
+        stderr: "ignore",
+      }
+    );
     const text = await new Response(proc.stdout).text();
     await proc.exited;
     if (proc.exitCode !== 0) {
