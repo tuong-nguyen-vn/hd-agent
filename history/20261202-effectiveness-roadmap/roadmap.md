@@ -388,6 +388,84 @@ The same replay also killed the TS-only AST-outline direction on paper:
 exploration reads are 50% markdown and 18% python, only 14% TypeScript.
 AST outlines shelved; the full pivot is documented in the design file.
 
+## Scan batch 4 (Dec 18-22 2026) + D1/D2 cache audit of pi 1.11.0
+
+### Scan findings
+
+1. **"Where the Tokens Go" (arXiv 2612.11850, puq code production
+   measurements)** — the most valuable scan item this round. Four cache
+   defect classes measured in production: D1 effort re-picked per turn
+   (5x write reduction when fixed), D2 tool list mutation mid-session
+   (15x), D3 self-editing system prompt (up to 50x on resumed turns),
+   D4 annotations displacing the cache breakpoint. Also: effort
+   high→medium cuts cost 17-40% — strongest independent support yet for
+   direction C (model routing). Their methodology warning — "gains of
+   40-61% on single-turn tasks fell to within noise in sessions" — is
+   the third independent confirmation of journal-driven measurement.
+2. **Blacksmith "Where an agent's time goes" (Dec 22)**: 68% cost/PR
+   cut. Adoptable levers: (a) wait on events instead of sleep+backoff —
+   zero model time waiting at median; (b) batch shell commands and
+   write-and-run in one step. Both are cheap bash guidance candidates.
+   The rest (skip-run rules, page-watch) is CI/QA-agent specific.
+3. **"Self-Induced Livelock" (arXiv 2612.29384)**: pi itself is one of
+   the six victim harnesses — compaction discards a needed file, the
+   re-read triggers another compaction discarding another, looping
+   forever (GPT-5-mini looped 11/40 below the compaction-size reference,
+   0/40 above). Their monitor pattern — no new text from unseen tool
+   calls — caught 48/48 loops. Action candidate: check whether
+   loopdetect covers the read→compact→re-read cycle shape.
+4. "When the Gate Fails" (1,608 runs): in-process harnesses fail closed,
+   subprocess hooks fail open — validates the dedup fail-open design.
+   No action.
+
+### D1/D2 audit verdict (pi 1.11.0 dist + journal evidence)
+
+**D1 — effort drift: CLEAN.** thinkingLevel is a session-scoped
+setting, changed only by explicit user action. pi-ai goes further:
+the Responses API path sends a FIXED `reasoning.effort` at top level
+and encodes the real level in `configuration_update` transcript items,
+so even manual changes do not invalidate the prefix.
+
+**D2 — tool list mutation: CLEAN architecturally.** Mid-session tool
+changes become incremental appended system messages
+(`_preparePromptAndToolLoadout` diffing + `resolveTranscriptTools`
+"additions"/"changes" modes), never a mutation of the initial system
+message. Empirically: 9 of 12 scanned sessions had extra system
+messages — the mechanism works as designed.
+
+**The audit's real finding — TTL eviction, not drift, is the dominant
+cache cost.** Replay of the longest December session (494 turns):
+cache-hit ~88% during active stretches, but every idle gap over
+~10-15 minutes produced a cold turn re-prefilling the entire context
+at full price — 8+ evictions × ~120k tokens ≈ 1M re-prefilled tokens
+in one session. This independently confirms the Frames paper's central
+claim (writes cost more than hits reveal) and redirects the cache-side
+lever: the fix is cache RETENTION, not prefix stability — pi already
+ships the stability.
+
+Open lever: `PI_CACHE_RETENTION=long` exists in pi-ai (24h on
+Responses, 1h TTL anthropic-format) but only helps if hdwebsoft-proxy
+honors retention. **Question for the proxy team: does the backend
+honor prompt_cache_retention, and what is the actual cache TTL?** If
+yes, setting the env is the cheapest large cache win available. Two
+outlier cold turns 13-17 seconds after warm ones look like retries
+after overload — small share, no action.
+
+### New candidates queue (updated)
+
+| # | Candidate | Effort | Source |
+| --- | --- | --- | --- |
+| 1 | Verify proxy cache retention + set PI_CACHE_RETENTION=long | XS | D1/D2 audit |
+| 2 | Bash guidance: batch related commands, write-and-run in one step, wait on events not sleeps | XS | Blacksmith |
+| 3 | Loopdetect coverage of compaction-livelock cycle shape | M | Livelock paper (pi is a victim) |
+| 4 | Direction C (model routing/effort) — strengthened by puq's 17-40% effort-cut measurement, still deliberately last | L | roadmap + batch 4 |
+
+Batch-1 phantom-user-message candidate is effectively SUPERSEDED for pi:
+the audit shows pi already places volatile context mid-transcript
+(incremental system messages, configuration_update items) rather than
+mutating the prefix — the architectural answer Cursor arrived at,implemented independently. What remains of the cache problem lives in
+retention/eviction, which is provider-side.
+
 ### Oracle cascade check (batch-2 candidate 1): no action needed
 
 oracle.md resolves `gpt-5.6-sol,claude-opus-5,gpt-6-luna` — cross-family
