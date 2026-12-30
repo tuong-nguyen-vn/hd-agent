@@ -88,8 +88,9 @@ Measured on macOS/APFS (2026-12-30, one web + Python project):
   ```
 
   Run it as one script. A lock left by a crash: check that no heavy job is running, then `rmdir` it.
-- **Other projects use the same machine.** Before opening a round, look at every project's live teammates (`hc ls`), free
-  memory and free disk, even when this team is under its own limit. Under about 20 GB of free disk, or when the machine swaps → don't open more; clean up and queue.
+- **Glance at the machine, don't gate on it.** The teammate limit is per project. When opening a batch of rounds, one quick look at free disk and
+  memory is enough; no check per round, no counting other projects' teammates. Hold back only when it is really running out
+  (under about 10 GB of free disk, or the machine is swapping heavily): clean up first, then go on.
 
 ## Cleaning up
 
