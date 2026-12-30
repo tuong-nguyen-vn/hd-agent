@@ -14,17 +14,21 @@ An old `.agents/team.md` in a repo → move its content here, tell the owner, an
 ```markdown
 # Team — <project>
 
-Orchestrator: hc   <!-- or t3; set after asking the owner -->
+Orchestrator: hc   <!-- or t3, orca; set after asking the owner -->
 
 ## Roster
 | Role | Agent CLI | Model | Effort | hc template |
 |---|---|---|---|---|
 | lead | claude | opus | medium | — |
 | coding (scoped) | hd-agent (hdwebsoft-proxy) | deepseek-v4-1-flash | — | <project>-dev |
-| coding fallback 1 (only if agy reports status) | agy | gemini 4 neon | — | <project>-dev-agy |
-| coding fallback 2 | claude | sonnet | medium | <project>-dev-claude |
-| coding (hard: migration, perf, concurrency…) | claude | opus | medium | <project>-dev-hard |
-| design / review | claude | opus | high | <project>-design |
+| coding fallback 1 | agy | gemini-4-neon-high | in the slug | <project>-dev-agy |
+| coding fallback 2 | agy | claude-sonnet-5-5-medium | in the slug | <project>-dev-agy-sonnet |
+| coding fallback 3 (always last) | claude | sonnet | medium | <project>-dev-claude |
+| small, repetitive rounds (optional) | agy | gemini-helium-medium | in the slug | <project>-dev-agy-small |
+| coding (hard: perf, concurrency…) | agy | claude-opus-5-5-medium | in the slug | <project>-dev-hard-agy |
+| design / review | agy | claude-opus-5-5-high | in the slug | <project>-design-agy |
+| cross-review of Opus plans and risky diffs | agy | gemini-4-neon-xhigh | in the slug | <project>-review-agy |
+| migration, security, final review; fallback for the two Opus rows above | claude | opus | medium / high | <project>-dev-hard, <project>-design |
 | hardest problems (per round) | claude | fable | medium | <project>-fable |
 
 ## Limits and paths
@@ -42,7 +46,7 @@ Rules:
 - A choice for one plan stays in that plan's Decisions; move it here only when the owner says it holds beyond the plan.
 - Owner changes a standing request → edit that line and its date; don't append a contradicting one.
 - Owner adds or swaps an agent for the project (e.g. "use codex for frontend") → update the roster and say so in the report.
-  Keep Claude Sonnet as the last coding fallback row. Choices for every project go to `workers.md` instead
+  Keep Claude Code Sonnet as the last coding fallback row. Choices for every project go to `workers.md` instead
   ([agents.md](agents.md#remember-what-the-owner-picks)).
 
 ## Keep projects apart

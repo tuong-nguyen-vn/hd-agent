@@ -1,0 +1,46 @@
+# One set of dev services per machine, shared by every project and worktree.
+# Start only what you need:  docker compose -f <this file> up -d postgres redis
+# Never `down -v`: the volumes hold every project's data.
+name: dev-shared
+
+x-common: &common
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *common
+    image: postgres:16
+    command: postgres -c max_connections=300
+    environment: { POSTGRES_PASSWORD: dev }
+    ports: ["127.0.0.1:${DEV_PG_PORT:-5432}:5432"]
+    volumes: ["pg:/var/lib/postgresql/data"]
+    mem_limit: 1g
+  mysql:
+    <<: *common
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: dev }
+    ports: ["127.0.0.1:${DEV_MYSQL_PORT:-3306}:3306"]
+    volumes: ["mysql:/var/lib/mysql"]
+    mem_limit: 1g
+  mongo:
+    <<: *common
+    image: mongo:7
+    command: mongod --wiredTigerCacheSizeGB 0.5
+    ports: ["127.0.0.1:${DEV_MONGO_PORT:-27017}:27017"]
+    volumes: ["mongo:/data/db"]
+    mem_limit: 1g
+  redis:
+    <<: *common
+    image: redis:7
+    command: redis-server --databases 64 --save ""
+    ports: ["127.0.0.1:${DEV_REDIS_PORT:-6379}:6379"]
+    mem_limit: 512m
+  rabbitmq:
+    <<: *common
+    image: rabbitmq:3-management
+    hostname: dev-shared-rabbitmq
+    ports: ["127.0.0.1:${DEV_AMQP_PORT:-5672}:5672", "127.0.0.1:${DEV_AMQP_UI_PORT:-15672}:15672"]
+    volumes: ["rabbitmq:/var/lib/rabbitmq"]
+    mem_limit: 512m
+
+volumes: { pg: {}, mysql: {}, mongo: {}, rabbitmq: {} }

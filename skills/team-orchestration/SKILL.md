@@ -1,6 +1,6 @@
 ---
 name: team-orchestration
-description: "Run a team of agent teammates like a human team with herdr-core (hc) or T3 Code delegation and git worktrees: the lead splits a plan into rounds, briefs teammates, waits for reports, verifies merges, closes rounds. Use for multi-round plans (docs/plans/active/ or similar), or when the user says chạy team, giao teammate, mở lượt, điều phối, lead, worktree cho agent, or wants long work done by several agents in parallel."
+description: "Run a team of agent teammates like a human team with herdr-core (hc), T3 Code delegation or Orca orchestration and git worktrees: the lead splits a plan into rounds, briefs teammates, waits for reports, verifies merges, closes rounds. Use for multi-round plans (docs/plans/active/ or similar), or when the user says chạy team, giao teammate, mở lượt, điều phối, lead, worktree cho agent, or wants long work done by several agents in parallel."
 ---
 
 # Team orchestration
@@ -8,8 +8,9 @@ description: "Run a team of agent teammates like a human team with herdr-core (h
 Lessons from long multi-round plans run by a lead and up to 8 teammates at once. The orchestrator is whichever the lead runs in:
 - **hc** (herdr-core, not the old `herdr`): `$HC_TERMINAL_ID` is set. Before the first `hc` use run `hc --skill` and follow it.
 - **T3 Code**: T3 tools (`delegate_task`, `orchestrator_capabilities`) are present → use them, per [references/t3code.md](references/t3code.md).
-- Both, neither, or unsure → just ask the owner which one to use, then record it in the project's team file (`Orchestrator: hc|t3`)
-  so the next session doesn't ask. Rules below apply to both; the hc commands in rounds.md map to T3 tools in t3code.md.
+- **Orca**: `$ORCA_TERMINAL_HANDLE` or `$ORCA_CLI_COMMAND` is set → use `orca orchestration`, per [references/orca.md](references/orca.md).
+- Several, none, or unsure → just ask the owner which one to use, then record it in the project's team file
+  (`Orchestrator: hc|t3|orca`) so the next session doesn't ask. Rules below apply to all; t3code.md and orca.md map the hc commands in rounds.md.
 
 ## Start of every session
 
@@ -31,8 +32,9 @@ Lessons from long multi-round plans run by a lead and up to 8 teammates at once.
   `workers.md` → default below; **Claude Sonnet is always the last fallback**. Write down what the owner picks (project file or
   `workers.md`) so the next session needn't ask. [references/agents.md](references/agents.md).
 - **Default agent**: lead = Claude Code Opus `medium` (Fable for a very large plan). Teammates = hd-agent on DeepSeek
-  (`--provider hdwebsoft-proxy --model deepseek-v4-1-flash`, reads images; also web/UI rounds with screenshots) → fallback Antigravity `agy` Gemini 4 Neon (only if it
-  reports status to hc) → Claude Code Sonnet `medium`. **Opus plans, workers code**: Opus does design, review before a gate
+  (`--provider hdwebsoft-proxy --model deepseek-v4-1-flash`, reads images; also web/UI rounds with screenshots) → `agy` Gemini Neon `high` →
+  `agy` Claude Sonnet 5.5 → Claude Code Sonnet `medium`. Opus teammates: `agy` Claude Opus 5.5 → Claude Code Opus (latest).
+  These are only defaults; the owner may change any of them. **Opus plans, workers code**: Opus does design, review before a gate
   and, for a hard feature (migration, perf, concurrency, security, critical-path shared files), a detailed plan (ADR/contracts,
   files, signatures, edge cases, tests per worker round); the coding rounds go to the default worker. Opus codes only when a
   worker round failed twice. Stuck → verify, raise effort, next agent in the chain, Opus, Fable. Details: [references/agents.md](references/agents.md).
@@ -48,6 +50,9 @@ Lessons from long multi-round plans run by a lead and up to 8 teammates at once.
   When all rounds of a batch are merged, the lead opens one check round for the full suite; each real red becomes a fix round,
   spread over several workers in parallel, each again testing only its own fix. Owners have asked for this repeatedly.
   Details: [references/testing.md](references/testing.md).
+- **Share the environment, not the data**: many projects and worktrees run on one machine. Dependencies come from shared caches
+  (copy-on-write), services are one server per machine with a database or prefix per worktree, heavy jobs take turns. Never a new
+  Postgres/Redis per worktree. Details: [references/environments.md](references/environments.md).
 - **Keep projects apart**: only this project's roster, templates, labels, worktrees, branches, test DBs and owner requests.
   Rules: [references/project-team.md](references/project-team.md#keep-projects-apart).
 - **Readable names**: the owner reads `hc ls` and `git branch`, so every teammate, branch, worktree and report is named
@@ -61,7 +66,9 @@ Lessons from long multi-round plans run by a lead and up to 8 teammates at once.
 | Splitting the plan, opening a round, writing templates, waiting, reading reports, merging, closing | [references/rounds.md](references/rounds.md) |
 | Teammates run tests, writing a brief's test line, opening a check round, shared services | [references/testing.md](references/testing.md) |
 | Crash, `/compact`, new machine, lost reports | [references/recovery.md](references/recovery.md) |
+| Preparing a worktree, databases and other services, disk or RAM running out | [references/environments.md](references/environments.md) |
 | The lead runs inside T3 Code | [references/t3code.md](references/t3code.md) |
+| The lead runs inside Orca | [references/orca.md](references/orca.md) |
 
 ## Never
 

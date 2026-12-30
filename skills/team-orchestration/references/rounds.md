@@ -40,6 +40,7 @@ The owner reads `hc ls` and `git branch`; names must say what the round does, no
 
 ```sh
 git worktree add -b <project>/<kind>/<slug> <worktree-root>/<slug> main
+<skill>/scripts/prepare-env.sh <main checkout> <worktree-root>/<slug>   # shared caches, see environments.md
 hc run --bg --outlive-parent --name <project>.<kind>.<slug> \
   --label project=<project> --label kind=<kind> --label task="<short phrase>" \
   --cwd <worktree-root>/<slug> <template> \
@@ -101,4 +102,5 @@ git merge-base --is-ancestor <project>/<kind>/<slug> main && { hc kill <t>; hc r
   git worktree remove --force <worktree> && git branch -d <project>/<kind>/<slug>; }
 ```
 
+Also drop what the round created on shared services ([environments.md](environments.md#cleaning-up)).
 Then update "resume here", tick the plan item, commit the plan, open the next round right away if a slot is free.

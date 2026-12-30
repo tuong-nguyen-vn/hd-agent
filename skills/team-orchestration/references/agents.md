@@ -46,17 +46,35 @@ When `~/.config/team-orchestration/workers.md` doesn't exist (or the owner asks 
 a reported status that goes `working` → `done`. hc knows a status only if the program reports it itself (OSC 7501): without one,
 `hc wait` cannot tell when the teammate is done → tell the owner and use it only for short watched rounds, or skip it.
 Known: hd-agent/pi and omp report status (pi: `--approve` for fresh worktrees, `PI_PROGRAM_STATUS=1`); Claude Code works;
-codex needs `--no-daemon`; agy is unverified. Write what you learn into the record above.
+codex needs `--no-daemon`; agy 1.6.6 reports `blocked`/`idle`/`done` correctly (checked 2026-12-30). Write what you learn into the record above.
 
 ## Default: hd-agent on DeepSeek, with a fallback chain
 
 Lead: Claude Code Opus `medium`; Fable for a very large plan with many teammates and long unattended runs.
-Teammate chain (owner decision 2026-12-07):
+Teammate chain for coding rounds (owner decision 2026-12-30). Skip the `agy` steps on a machine without it:
 1. **hd-agent** `--provider hdwebsoft-proxy --model deepseek-v4-1-flash`: reads images, 500K context. Default for scoped coding rounds, web/UI rounds with screenshots included.
-2. **Antigravity `agy`, Gemini 4 Neon**: only if `command -v agy` succeeds, `agy models` lists a Neon slug, and a test launch shows
-   a reported status in `hc get`. hc knows a status only if the program reports it itself (OSC 7501); if agy does not,
-   `hc wait` cannot tell when it is done → skip it. Launch `agy --model <neon slug> --dangerously-skip-permissions`.
-3. **Claude Code Sonnet `medium`** (`claude --model sonnet --effort medium`).
+2. **`agy`, Gemini Neon** `gemini-4-neon-high`.
+3. **`agy`, Claude Sonnet 5.5** `claude-sonnet-5-5-medium`.
+4. **Claude Code Sonnet `medium`** (`claude --model sonnet --effort medium`): always last, and the only step that works when agy is down.
+
+Opus teammates (design, review, hard rounds):
+1. **`agy`, Claude Opus 5.5** `claude-opus-5-5-high` (design, review) or `-medium` (code).
+2. **Claude Code Opus, latest** (`claude --model opus`). Go here directly for migration, security and the last review before a merge.
+
+Other `agy` models: **Neon `xhigh`** cross-reviews Opus plans and risky diffs (another vendor sees other mistakes). **Helium**
+(`gemini-helium-medium`) for small, repetitive rounds at half of Neon's API price. Not in the defaults: Carbon (dearer than Neon and not
+clearly better in public scores, 2026-12), Hydrogen (same price as Helium), Orchestrator (plans and delegates itself, which this
+skill already does).
+
+### Antigravity (`agy`)
+
+- Launch: `agy --model <slug> --dangerously-skip-permissions`, in a worktree only. The effort is part of the slug. `agy models` lists the
+  slugs of the account; run it inside hc (`hc run --rm agy models`) if a sandboxed shell says "Please sign in".
+- **A new folder asks "Trust this folder?"**: status `blocked`, and the brief may not be sent. `hc read` it, `hc keys <t> enter`, check
+  `first_message.sent`, then send the brief if it was not.
+- **Two quotas**, each with a 5-hour and a weekly limit: all Gemini models share one, Claude Opus and Sonnet share the other. Usage counts by token
+  cost. Claude group under about 30% → skip step 3 and keep the rest for Opus.
+- Quota gone, signed out or model missing → next step at once, no retry.
 
 **Opus plans, workers code** (owner 2026-12-11). Claude Opus does: design, review before a gate (`high`), and for a hard feature
 (data migration, performance, concurrency, security, shared files on the critical path) a **plan round** (`medium`/`high`):
@@ -126,5 +144,4 @@ Frontmatter `name`, `description`, `command`; the body holds the rules shared by
   PATH lacks `~/.bun/bin`; `PI_PROGRAM_STATUS=1` forces OSC 7501 status reports to hc.
 - Key preflight before opening hd-agent rounds: the hdwebsoft-proxy key is present in `~/.pi/agent/auth.json` (check it exists
   without printing it).
-- Templates per project: `<project>-dev` (hd-agent DeepSeek), `<project>-dev-agy`, `<project>-dev-claude` (Sonnet), plus the
-  Opus ones (`<project>-dev-hard`, `<project>-design`, `<project>-fable`).
+- Templates per project: one per roster row, named as in [project-team.md](project-team.md); create only the rows the owner uses.

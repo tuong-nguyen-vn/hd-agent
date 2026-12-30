@@ -49,10 +49,11 @@ suite, auth e2e and two 30-minute real-eval passes made the owner ask to keep ro
 
 ## Environment
 
-- **Isolated per-project environment.** Nothing goes into the machine's global interpreters or package caches. Examples:
+- **Isolated per-project environment.** Nothing is installed into the machine's global interpreters. Examples:
   - Python: one `.venv` per worktree via `uv sync --locked`, run with `uv run`;
-  - Node: `npm ci` per worktree, no global installs;
+  - Node: one `node_modules` per worktree, no global installs;
   - other stacks: their lockfile + local toolchain.
+  Separate folders, shared disk blocks: [environments.md](environments.md) shows how, and how to share database servers.
 - **Prefer native services over containers when the owner asks.** For example, one shared local Postgres where tests create
   randomly named DBs with the project's prefix, so worktrees and projects don't collide. The lead cleans only its own prefix
   when idle. Containers/VMs are for image, deploy and upgrade rounds.
